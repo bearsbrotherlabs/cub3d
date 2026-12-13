@@ -40,6 +40,16 @@ pub fn write(path: &Path, out: &Path, size: u32, wireframe: bool) -> Result<()> 
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create output directory {}", parent.display()))?;
     }
+    if out
+        .try_exists()
+        .with_context(|| format!("cannot inspect {}", out.display()))?
+    {
+        ensure!(
+            out.canonicalize()? != path.canonicalize()?,
+            "--out would overwrite the input mesh {}",
+            path.display()
+        );
+    }
     fs::write(out, bytes).with_context(|| format!("cannot write {}", out.display()))
 }
 
@@ -402,8 +412,10 @@ mod tests {
         let pixels = decode(&bytes, 512)?;
         assert_eq!(pixels[..3], BG);
         let red_axis = pixels
-            .chunks_exact(3)
-            .position(|rgb| rgb == [255, 113, 109])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .position(|&rgb| rgb == [255, 113, 109])
             .unwrap();
         assert!(red_axis % 512 > 256 && red_axis / 512 > 247);
         for (x, y) in [(128, 123), (384, 123), (128, 370), (384, 370)] {

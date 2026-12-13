@@ -525,7 +525,11 @@ function createRenderer() {
       if (highlight) {
         const {box:bounds,faces,count,amber} = highlight;
         gl.bindVertexArray(bounds ? box.vao : overlay.vao);
-        gl.uniform4f(u.tint,1,amber ? .56 : .15,amber ? .02 : .21,1);
+        const bright = theme==='studio';
+        const tint = bounds ? (bright ? [0,.38,.46] : [.36,.92,.88]) :
+          amber ? (bright ? [.63,.25,.02] : [1,.56,.02]) :
+          (bright ? [.75,.04,.13] : [1,.15,.21]);
+        gl.uniform4f(u.tint,...tint,1);
         // Collapsed faces may rasterize no fragments. Include edges and points.
         if (faces) {
           gl.drawArrays(gl.TRIANGLES,0,faces);
@@ -610,6 +614,7 @@ function moveCamera([azimuth,elevation],animate,refit,focus) {
   render();
 }
 function fit() {
+  spinning = false;
   moveCamera(presets[view] ?? [yaw,pitch],true,true);
 }
 function setView(name,{animate=false}={}) {
@@ -710,6 +715,7 @@ button('tools','notes','Notes','<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 
 element($('notes'),'span').id = 'count';
 $('placePin').onclick = ()=>{ $('notesPanel').hidden = true; };
 button('tools','turntable','Turntable','<path d="M9 8l6 4-6 4zM5 6a10 8 0 1 1-3 6M5 2v5H1"/>',()=>{
+  if (!geometry) return;
   closePanels();
   spinning = !spinning;
   lastTick = performance.now();
@@ -723,6 +729,9 @@ function closePanels() {
 }
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = ()=>{ closePanels(); render(); };
 function updateLook() {
+  const scheme = theme==='studio' ? 'light' : 'dark';
+  document.querySelector('meta[name="color-scheme"]').content = scheme;
+  document.documentElement.style.colorScheme = scheme;
   document.body.dataset.theme = theme;
   for (const b of document.querySelectorAll('[data-theme-choice],[data-light]')) {
     b.setAttribute('aria-pressed',b.dataset.themeChoice===theme || b.dataset.light===light);
@@ -985,17 +994,37 @@ function raycast(origin,eye,stopAt=Infinity) {
   return hit;
 }
 
-let notes = [], noteKey, editing, projection;
+let notes = [], noteKey, editing, projection, reopenNotes;
+const vector = a=>Array.isArray(a) && a.length===3 && a.every(Number.isFinite);
+function validPin(note) {
+  if (!geometry || note?.mesh_key!==noteKey || typeof note.text!=='string' ||
+      !vector(note.position) || !vector(note.normal) ||
+      !vector(note.bbox?.min) || !vector(note.bbox.max)) return false;
+  const {mesh} = geometry, tolerance = mesh.radius*1e-6;
+  return note.unit===displayUnit(mesh) && note.position.every((v,i)=>
+    Math.abs(note.bbox.min[i]-mesh.bbox_min[i])<=tolerance &&
+    Math.abs(note.bbox.max[i]-mesh.bbox_max[i])<=tolerance &&
+    v>=mesh.bbox_min[i]-tolerance && v<=mesh.bbox_max[i]+tolerance);
+}
+function meshBounds(mesh) {
+  return {min:mesh.bbox_min.slice(),max:mesh.bbox_max.slice()};
+}
 function loadNotes(data) {
-  const key = 'notes:'+(data.upload ? 'file:'+data.project_name : 'project:'+data.active_project);
+  const key = data.mesh ? 'notes:v2:'+JSON.stringify([
+    data.manifest ?? null,data.mesh_path,data.upload_hash ?? null,displayUnit(data.mesh)
+  ]) : null;
   if (key!==noteKey) {
     closePanels();
     noteKey = key;
-    const saved = stored(key);
-    const vector = a=>Array.isArray(a) && a.length===3 && a.every(Number.isFinite);
-    notes = Array.isArray(saved) ? saved.filter(n=>vector(n?.position) && vector(n.normal) && typeof n.text==='string') : [];
+    const saved = key && stored(key);
+    notes = Array.isArray(saved) ? saved : [];
   }
+  notes = notes.filter(validPin);
+  if (editing && !notes.includes(editing)) closePanels();
   updateNotes();
+}
+function updateExportButtons() {
+  $('copyNotes').disabled = $('downloadNotes').disabled = !notes.some(n=>validPin(n) && n.text.trim());
 }
 function updateNotes() {
   $('count').textContent = notes.length || '';
@@ -1003,7 +1032,8 @@ function updateNotes() {
   $('copyStatus').textContent = '';
   $('pins').replaceChildren();
   $('noteList').replaceChildren();
-  for (const id of ['copyNotes','downloadNotes','clearNotes']) $(id).disabled = !notes.length || !geometry;
+  updateExportButtons();
+  $('clearNotes').disabled = !notes.length;
   $('placePin').disabled = !geometry;
   notes.forEach((note,i)=>{
     const pin = element($('pins'),'button',i+1);
@@ -1020,7 +1050,8 @@ function dropPin(x,y) {
   const hit = raycast(origin,p.eye);
   if (!hit) return notice('Click a visible mesh surface to place a pin.');
   const {center,radius} = geometry.mesh;
-  const note = {position:hit.point.map((v,i)=>center[i]+radius*v),normal:hit.normal,text:''};
+  const note = {position:hit.point.map((v,i)=>center[i]+radius*v),normal:hit.normal,text:'',
+    mesh_key:noteKey,unit:displayUnit(geometry.mesh),bbox:meshBounds(geometry.mesh)};
   notes.push(note);
   save(noteKey,notes);
   updateNotes();
@@ -1029,6 +1060,7 @@ function dropPin(x,y) {
 function editPin(note) {
   spinning = false;
   cancelGlide();
+  if (!editing) reopenNotes = !$('notesPanel').hidden;
   editing = note;
   $('look').hidden = $('notesPanel').hidden = true;
   $('editor').hidden = false;
@@ -1067,6 +1099,7 @@ function projectPins() {
 }
 $('noteText').oninput = e=>{
   editing.text = e.target.value;
+  updateExportButtons();
   save(noteKey,notes);
   const i = notes.indexOf(editing);
   $('pins').children[i].title = 'Pin '+(i+1)+' · '+editing.text;
@@ -1075,7 +1108,7 @@ $('noteText').oninput = e=>{
 $('done').onclick = ()=>{
   editing = null;
   $('editor').hidden = true;
-  $('notesPanel').hidden = !pinning;
+  $('notesPanel').hidden = !pinning || !reopenNotes;
   render();
 };
 $('deletePin').onclick = ()=>{
@@ -1091,12 +1124,27 @@ $('clearNotes').onclick = ()=>{
   updateNotes();
 };
 function noteExport() {
-  return JSON.stringify({project:state.project_name,unit:displayUnit(geometry.mesh),up:'Z',
-    pins:notes.map((note,i)=>({number:i+1,...note}))});
+  const path = state.mesh_path, format = path.slice(path.lastIndexOf('.')).toLowerCase();
+  const coordinate_frame = {up:'Z'};
+  if (format==='.glb') coordinate_frame.from_y_up_glb = '[x, -z, y]';
+  const pins = [];
+  notes.forEach((note,i)=>{
+    if (!validPin(note) || !note.text.trim()) return;
+    const {position,normal,text,unit} = note;
+    pins.push({number:i+1,position,normal,text,unit});
+  });
+  return {project:state.project_name,manifest:state.manifest ?? null,
+    mesh:{path,format,sha256:state.upload_hash},version_token:state.version_token,
+    unit:displayUnit(geometry.mesh),bbox:meshBounds(geometry.mesh),up:'Z',coordinate_frame,
+    normal_convention:'outward unit normal in displayed Z-up frame',pins};
 }
 $('copyNotes').onclick = async()=>{
-  const markdown = '## Cub3D feedback · '+state.project_name+' ('+displayUnit(geometry.mesh)+', Z-up)\n\n'+
-    notes.map((n,i)=>(i+1)+'. '+n.text).join('\n')+'\n\n```json\n'+noteExport()+'\n```';
+  const payload = noteExport(), json = JSON.stringify(payload);
+  const line = s=>s.replace(/\s+/g,' ').trim().replaceAll('`','&#96;');
+  const longest = (json.match(/`+/g) ?? []).reduce((n,run)=>Math.max(n,run.length),2);
+  const fence = '`'.repeat(longest+1);
+  const markdown = '## Cub3D feedback · '+line(payload.project)+' ('+payload.unit+', Z-up)\n\n'+
+    payload.pins.map(n=>n.number+'. '+line(n.text)).join('\n')+'\n\n'+fence+'json\n'+json+'\n'+fence;
   try {
     await navigator.clipboard.writeText(markdown);
     $('copyStatus').textContent = 'Copied feedback and coordinates.';
@@ -1104,7 +1152,7 @@ $('copyNotes').onclick = async()=>{
 };
 $('downloadNotes').onclick = ()=>{
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([noteExport()],{type:'application/json'}));
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(noteExport())],{type:'application/json'}));
   link.download = 'cub3d-notes.json';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
@@ -1146,7 +1194,7 @@ function clearHighlight() {
   render();
 }
 $('clearHighlight').onclick = clearHighlight;
-function inspectFailure(card,f) {
+function inspectFailure(card,f,key) {
   const code = String(f.code ?? f.check).toLowerCase();
   const kind = /non.?manifold/.test(code) ? 'non_manifold_edges' :
     /winding|orientation/.test(code) ? 'inconsistent_winding_edges' :
@@ -1158,15 +1206,11 @@ function inspectFailure(card,f) {
   const action = element(card,'button',hint);
   action.setAttribute('aria-pressed',false);
   action.title = hint+' · '+(f.check ?? f.code);
-  action.onclick = ()=>{
-    if (highlight?.button===action) return clearHighlight();
-    clearHighlight();
-    closePanels();
-    spinning = false;
+  function mark(refocus) {
     const {mesh,points} = geometry;
     const triangles = kind==='degenerate_triangles' ? samples.map(i=>mesh.triangles[i]) : [];
     const edges = triangles.length ? triangles.flatMap(([a,b,c])=>[[a,b],[b,c],[c,a]]) : samples;
-    highlight = {button:action,hint,box:!samples.length,amber:kind==='inconsistent_winding_edges',
+    highlight = {key,button:action,hint,box:!samples.length,amber:kind==='inconsistent_winding_edges',
       faces:triangles.length*3,count:edges.length ? edges.length*2 : 24};
     action.setAttribute('aria-pressed',true);
     action.textContent = 'Clear highlight';
@@ -1177,14 +1221,24 @@ function inspectFailure(card,f) {
       const vertices = indices.map(i=>points[i]);
       const lines = edges.flatMap(([a,b])=>points[a].concat(points[b]));
       renderer.mark(triangles.length ? vertices.flat().concat(lines) : lines);
+      if (!refocus) return;
       const center = axes.map((_,i)=>vertices.reduce((sum,p)=>sum+p[i],0)/vertices.length);
       const radius = vertices.reduce((r,p)=>Math.max(r,Math.hypot(...sub(p,center))),.06);
       focus = {center:center.map((v,i)=>mesh.center[i]+mesh.radius*v),radius:mesh.radius*radius};
     }
+    if (!refocus) return;
     if (innerWidth<900) showDrawer(false);
     view = 'iso';
     moveCamera(presets.iso,true,true,focus);
+  }
+  action.onclick = ()=>{
+    if (highlight?.button===action) return clearHighlight();
+    clearHighlight();
+    closePanels();
+    spinning = false;
+    mark(true);
   };
+  if (highlight?.key===key) mark(false);
 }
 function inspector(data) {
   const {project_name,profile,units,verification:v,build_manifest:build,mesh,verification_stale:stale} = data;
@@ -1209,6 +1263,7 @@ function inspector(data) {
   if (data.upload) element(report,'p','Local inspection only. Project updates are paused.');
   else if (!v || stale) element(report,'p',(stale ? 'Previous report shown below. ' : '')+'Choose Rebuild to build and verify the part.');
   if (Array.isArray(v?.failures)) {
+    const occurrences = new Map();
     for (const f of v.failures) {
       const card = element(report,'section');
       card.className = 'failure';
@@ -1217,7 +1272,11 @@ function inspector(data) {
       if (f.tolerance!=null) fields.tolerance = f.tolerance;
       rows(card,fields);
       element(card,'p',f.suggestion);
-      if (mesh && !stale) inspectFailure(card,f);
+      const check = f.check ?? f.code;
+      const index = occurrences.get(check) ?? 0;
+      occurrences.set(check,index+1);
+      const key = JSON.stringify([check,index]);
+      if (mesh && (!stale || highlight?.key===key)) inspectFailure(card,f,key);
     }
   }
   if (v?.stats) {
@@ -1254,9 +1313,11 @@ function notice(text) {
 $('notice').onclick = ()=>notice('');
 function applyState(next) {
   const updated = Boolean(state);
-  const switched = next.upload || state?.upload || next.active_project!==state?.active_project;
-  if (highlight) clearHighlight();
+  const switched = next.upload || state?.upload || next.manifest!==state?.manifest;
+  if (switched && highlight) clearHighlight();
   geometry = next.mesh ? prepare(next.mesh) : null;
+  $('turntable').disabled = !geometry;
+  if (!geometry) spinning = false;
   loadNotes(next);
   notice(geometry && next.build_error ? next.build_error : '');
   if (geometry) {
@@ -1269,6 +1330,8 @@ function applyState(next) {
       [reason,'Choose Rebuild to build the part or drop a .3mf or .glb file here.'].filter(Boolean).join(' '));
   }
   inspector(next);
+  // A surviving failure has rebound its overlay to the new inspector button.
+  if (highlight && !highlight.button.isConnected) clearHighlight();
   if (switched && !geometry) {
     cancelGlide();
     frame = null;
@@ -1335,7 +1398,10 @@ function uploadFile(file) {
     return notice('Choose a .3mf or .glb file up to 32 MB.');
   action(async()=>{
     const {mesh} = await request('upload',{method:'POST',body:file});
-    return {mesh,upload:true,project_name:file.name,profile:'Local file',units:displayUnit(mesh)};
+    const digest = await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+    const upload_hash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+    return {mesh,upload:true,upload_hash,mesh_path:file.name,project_name:file.name,
+      profile:'Local file',units:displayUnit(mesh)};
   });
 }
 async function refresh() {

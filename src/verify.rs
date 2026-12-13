@@ -225,7 +225,11 @@ pub fn verify_mesh(
                 "require_uvs",
                 spec.require_uvs,
                 glb.is_some_and(|g| g.has_uvs),
-                "Export TEXCOORD_0 on every triangle primitive.",
+                if project.condition.is_none() {
+                    "Export TEXCOORD_0 on every triangle primitive. Add [condition] with backend = \"hullyeah\" and inline = \"fix_normals() | uv_pack(angle=45, margin=0.01)\"."
+                } else {
+                    "Export TEXCOORD_0 on every triangle primitive."
+                },
             ),
         ] {
             if required == Some(true) && !present {
@@ -652,7 +656,7 @@ mod tests {
     #[test]
     fn game_open_edges_and_native_bounds() -> Result<()> {
         let mut p = game();
-        p.validate()?;
+        p.validate(Path::new("."))?;
         let mut g = crate::glb::parse(&crate::glb::tests::cube())?;
         g.mesh.triangles.pop();
         let report = verify_mesh(&p, &g.mesh, Some(&g.info));
@@ -679,6 +683,13 @@ mod tests {
         g.info.has_uvs = false;
         g.info.uv_out_of_bounds = 1;
         let report = verify_mesh(&p, &g.mesh, Some(&g.info));
+        assert!(report.to_string().contains(
+            r#"backend = "hullyeah" and inline = "fix_normals() | uv_pack(angle=45, margin=0.01)""#
+        ));
+        p.condition = Some(toml::from_str("inline = 'fix_normals()'")?);
+        assert!(!verify_mesh(&p, &g.mesh, Some(&g.info))
+            .to_string()
+            .contains("Add [condition]"));
         for check in [
             "require_normals",
             "require_uvs",

@@ -142,7 +142,11 @@ fn main() -> Result<()> {
             out,
             size,
             wireframe,
-        } => sheet::write(&path, &out, size, wireframe),
+        } => {
+            sheet::write(&path, &out, size, wireframe)?;
+            println!("Wrote {}", out.display());
+            Ok(())
+        }
         Command::Build { manifest, force } => {
             let sculta::BuildResult { outputs, cached } =
                 sculta::build(manifest.as_deref(), force)?;

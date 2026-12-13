@@ -35,9 +35,16 @@ fn starter_with_real_sculta() -> anyhow::Result<()> {
             .output()
             .unwrap()
     };
+    let missing = run(&["build"]);
+    assert!(!missing.status.success());
+    let message = String::from_utf8(missing.stderr)?;
+    assert!(message.contains("cd") && message.contains("--manifest <path>"));
     for args in [["init"], ["build"]] {
         let output = run(&args);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if args == ["init"] {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("Next: cub3d build"));
+        }
         if args == ["build"]
             && stderr.contains("sculta missing from PATH and no CUB3D_SCULTA_BIN set")
         {
@@ -52,6 +59,16 @@ fn starter_with_real_sculta() -> anyhow::Result<()> {
         String::from_utf8(cached.stdout)?.trim(),
         "Up to date (cached): out/part.3mf and out/preview.png"
     );
+    let lock = root.join("cub3d.lock");
+    let original = fs::read_to_string(&lock)?;
+    fs::write(
+        &lock,
+        original.replace("rust_toolchain = \"", "rust_toolchain = \"old-"),
+    )?;
+    let mismatch = run(&["build"]);
+    assert!(mismatch.status.success());
+    assert_eq!(String::from_utf8(mismatch.stderr)?.trim(), "Warning: cub3d.lock pins differ from supported toolchain pins; run 'cub3d doctor' for details.");
+    fs::write(lock, original)?;
     let forced = run(&["build", "--force"]);
     assert!(forced.status.success(), "{forced:?}");
     assert!(String::from_utf8(forced.stdout)?.starts_with("Built "));
@@ -93,6 +110,23 @@ fn starter_with_real_sculta() -> anyhow::Result<()> {
         "512",
     ]);
     assert!(sheet.status.success(), "{sheet:?}");
+    assert_eq!(
+        String::from_utf8(sheet.stdout)?.trim(),
+        "Wrote renders/sheet.png"
+    );
+    let mesh = root.join("out/part.3mf");
+    let before = fs::read(&mesh)?;
+    let overwrite = run(&[
+        "sheet",
+        "out/part.3mf",
+        "--out",
+        "./out/./part.3mf",
+        "--size",
+        "256",
+    ]);
+    assert!(!overwrite.status.success());
+    assert!(String::from_utf8(overwrite.stderr)?.contains("overwrite the input mesh"));
+    assert_eq!(fs::read(mesh)?, before);
     assert!(fs::read(root.join("renders/sheet.png"))?.starts_with(b"\x89PNG\r\n\x1a\n"));
 
     let manifest = root.join("cub3d.toml");
@@ -186,4 +220,39 @@ fn doctor_rejects_invalid_optional_hullyeah_overrides() -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn viewer_announces_url_before_autobuild() -> anyhow::Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+    let dir = tempfile::tempdir()?;
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_cub3d"));
+    cli.current_dir(dir.path());
+    let init = cli.args(["init", "--dir", "new project"]).output()?;
+    assert!(String::from_utf8(init.stdout)?.contains(r#"Next: cd "new project" && cub3d build"#));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cub3d"))
+        .current_dir(dir.path().join("new project"))
+        .args(["view", "--no-open", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let result = (|| -> anyhow::Result<()> {
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line)?;
+        let addr = line
+            .trim()
+            .strip_prefix("Cub3D Viewer: http://")
+            .ok_or_else(|| anyhow::anyhow!("unexpected first line {line:?}"))?;
+        let mut client = std::net::TcpStream::connect(addr)?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
+        write!(client, "GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n")?;
+        let mut response = String::new();
+        client.read_to_string(&mut response)?;
+        anyhow::ensure!(response.starts_with("HTTP/1.1 200"));
+        Ok(())
+    })();
+    let _ = child.kill();
+    child.wait()?;
+    result
 }

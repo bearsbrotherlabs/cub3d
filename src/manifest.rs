@@ -95,9 +95,9 @@ pub struct Outputs {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Verify {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "vector_measurement")]
     pub bbox_mm: Option<Measurement<[f64; 3]>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "vector_measurement")]
     pub bbox_m: Option<Measurement<[f64; 3]>>,
     #[serde(default)]
     pub max_vertices: Option<usize>,
@@ -111,6 +111,7 @@ pub struct Verify {
     pub uv_bounds_0_1: Option<bool>,
 
     pub expected_genus: Option<i64>,
+    #[serde(default, deserialize_with = "vector_measurement")]
     pub centroid_mm: Option<Measurement<[f64; 3]>>,
     pub volume_mm3: Option<Measurement<f64>>,
     pub max_triangles: Option<usize>,
@@ -122,6 +123,25 @@ pub struct Verify {
 pub struct Measurement<T> {
     pub target: T,
     pub tolerance: T,
+}
+
+// TOML tuple deserialization can leave extra elements unread. Consume the full arrays first.
+fn vector_measurement<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Measurement<[f64; 3]>>, D::Error> {
+    let raw = Measurement::<Vec<f64>>::deserialize(d)?;
+    let triple = |field, values: Vec<f64>| {
+        values.try_into().map_err(|v: Vec<f64>| {
+            <D::Error as serde::de::Error>::custom(format!(
+                "{field} requires exactly 3 elements, got {}",
+                v.len()
+            ))
+        })
+    };
+    Ok(Some(Measurement {
+        target: triple("target", raw.target)?,
+        tolerance: triple("tolerance", raw.tolerance)?,
+    }))
 }
 
 fn validate_measurement(field: &str, targets: &[f64], tolerances: &[f64]) -> Result<()> {
@@ -141,14 +161,46 @@ fn project_path(field: &str, path: &Path) -> Result<()> {
     let normalized = path.to_string_lossy().replace('\\', "/");
     ensure!(
         !normalized.is_empty()
-            && normalized.as_bytes().get(1) != Some(&b':')
+            && !normalized.contains(':')
             && Path::new(&normalized)
                 .components()
                 .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
-        "{field} must be a project-relative path without '..', got '{}'",
+        "{field} must be a project-relative path without '..' or ':', got '{}'",
         path.display()
     );
     Ok(())
+}
+
+fn resolved_path(root: &Path, field: &str, path: &Path) -> Result<PathBuf> {
+    project_path(field, path)?;
+    let mut resolved = root.to_owned();
+    let mut components = path.components();
+    while let Some(component) = components.next() {
+        if component == Component::CurDir {
+            continue;
+        }
+        resolved.push(component);
+        let context = || format!("cannot resolve {field} '{}'", path.display());
+        match resolved.symlink_metadata() {
+            Ok(_) => {
+                // Fail closed on dangling links, even when the requested file is new.
+                resolved = resolved.canonicalize().with_context(context)?;
+                ensure!(
+                    resolved.starts_with(root),
+                    "{field} '{}' escapes the project root",
+                    path.display()
+                );
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                resolved.extend(components);
+                break;
+            }
+            Err(e) => return Err(e).with_context(context),
+        }
+    }
+    #[cfg(windows)]
+    let resolved = PathBuf::from(resolved.to_string_lossy().to_lowercase());
+    Ok(resolved)
 }
 
 impl ProjectManifest {
@@ -160,11 +212,15 @@ impl ProjectManifest {
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
         let manifest: Self =
             toml::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))?;
-        manifest.validate()?;
+        let root = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        manifest.validate(root)?;
         Ok(manifest)
     }
 
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, root: &Path) -> Result<()> {
         ensure!(
             self.schema_version == "0.1",
             "unsupported schema_version '{}', expected 0.1",
@@ -181,18 +237,50 @@ impl ProjectManifest {
             self.project.units,
             self.project.profile
         );
-        project_path("source.entry", &self.source.entry)?;
-        project_path("outputs.mesh", &self.outputs.mesh)?;
-        project_path("outputs.preview", &self.outputs.preview)?;
+        let root = root
+            .canonicalize()
+            .with_context(|| format!("cannot resolve project root {}", root.display()))?;
+        let mut paths = std::collections::HashMap::new();
+        paths.insert(
+            resolved_path(&root, "source.entry", &self.source.entry)?,
+            "source.entry",
+        );
+        if let Some(script) = self.condition.as_ref().and_then(|c| c.script.as_ref()) {
+            paths.insert(
+                resolved_path(&root, "condition.script", script)?,
+                "condition.script",
+            );
+        }
+        let outputs = [
+            ("outputs.mesh", self.outputs.mesh.as_path()),
+            ("outputs.preview", self.outputs.preview.as_path()),
+        ]
+        .into_iter()
+        .chain(
+            self.outputs
+                .passthrough
+                .iter()
+                .map(|p| ("outputs.passthrough", p.as_path())),
+        )
+        .chain([
+            ("build record", Path::new("out/build-manifest.json")),
+            ("verification report", Path::new("out/verification.json")),
+        ]);
+        for (field, path) in outputs {
+            let key = resolved_path(&root, field, path)?;
+            if let Some(previous) = paths.insert(key, field) {
+                bail!(
+                    "duplicate path '{}' for {field} and {previous}",
+                    path.display()
+                );
+            }
+        }
         let format = crate::mesh::format(&self.outputs.mesh)?;
         if let Some(cond) = &self.condition {
             ensure!(
                 cond.backend == "hullyeah",
                 "condition.backend must be hullyeah"
             );
-            if let Some(script) = &cond.script {
-                project_path("condition.script", script)?;
-            }
             ensure!(
                 cond.script.is_some() || cond.inline.as_ref().is_some_and(|s| !s.trim().is_empty()),
                 "condition requires a script or non-empty inline code"
@@ -212,14 +300,13 @@ impl ProjectManifest {
         let v = &self.verify;
         let incompatible: &[(&str, bool)] = if self.is_game() {
             &[
+                ("bbox_mm", v.bbox_mm.is_some()),
                 ("expected_components", v.expected_components.is_some()),
                 ("expected_genus", v.expected_genus.is_some()),
                 ("centroid_mm", v.centroid_mm.is_some()),
                 ("volume_mm3", v.volume_mm3.is_some()),
             ]
         } else {
-            ensure!(format == "3mf", "mesh_basic outputs.mesh must end in .3mf");
-            ensure!(v.bbox_mm.is_some(), "mesh_basic requires verify.bbox_mm");
             &[
                 ("bbox_m", v.bbox_m.is_some()),
                 ("max_vertices", v.max_vertices.is_some()),
@@ -229,12 +316,26 @@ impl ProjectManifest {
                 ("uv_bounds_0_1", v.uv_bounds_0_1.is_some()),
             ]
         };
-        for &(field, present) in incompatible {
-            ensure!(
-                !present,
-                "verify.{field} is not supported for profile {}",
-                self.project.profile
+        let rejected: Vec<_> = incompatible
+            .iter()
+            .filter(|(_, present)| *present)
+            .map(|(field, _)| format!("verify.{field}"))
+            .collect();
+        if !rejected.is_empty() {
+            let alternatives = if self.is_game() {
+                "bbox_m, max_triangles, max_vertices, allow_open_edges, require_normals, require_uvs, uv_bounds_0_1"
+            } else {
+                "bbox_mm, volume_mm3, expected_components, expected_genus, centroid_mm, max_triangles"
+            };
+            bail!(
+                "Unsupported checks for profile {}: {}. Valid fields: {alternatives}",
+                self.project.profile,
+                rejected.join(", ")
             );
+        }
+        if !self.is_game() {
+            ensure!(format == "3mf", "mesh_basic outputs.mesh must end in .3mf");
+            ensure!(v.bbox_mm.is_some(), "mesh_basic requires verify.bbox_mm");
         }
         for (field, measurement) in [
             ("bbox_mm", &v.bbox_mm),
@@ -248,17 +349,7 @@ impl ProjectManifest {
         if let Some(m) = &v.volume_mm3 {
             validate_measurement("volume_mm3", &[m.target], &[m.tolerance])?;
         }
-        let mut exports = std::collections::HashSet::new();
         for path in &self.outputs.passthrough {
-            project_path("outputs.passthrough", path)?;
-            let key = path.strip_prefix(".").unwrap_or(path);
-            #[cfg(windows)]
-            let key = PathBuf::from(key.to_string_lossy().to_lowercase());
-            ensure!(
-                exports.insert(key),
-                "duplicate outputs.passthrough entry {}",
-                path.display()
-            );
             ensure!(
                 path.extension().is_some_and(|ext| ["stl", "glb", "step"]
                     .iter()
@@ -292,6 +383,15 @@ impl Lockfile {
             hullyeah_commit: None,
             rust_toolchain: TOOLCHAIN.into(),
         }
+    }
+
+    pub(crate) fn matches_supported_pins(&self) -> bool {
+        use crate::hullyeah;
+        let mut pinned = Self::pinned();
+        // Legacy locks inherit the supported Hullyeah pin.
+        pinned.hullyeah_repo = self.hullyeah_repo.as_ref().map(|_| hullyeah::REPO.into());
+        pinned.hullyeah_commit = self.hullyeah_commit.as_ref().map(|_| hullyeah::REV.into());
+        *self == pinned
     }
 
     pub(crate) fn load(path: &Path) -> Result<Self> {
@@ -377,6 +477,11 @@ pub fn init(dir: &Path, force: bool) -> Result<()> {
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     println!("Initialized Cub3D project in {}", dir.display());
+    if dir == Path::new(".") {
+        println!("Next: cub3d build");
+    } else {
+        println!(r#"Next: cd "{}" && cub3d build"#, dir.display());
+    }
     Ok(())
 }
 
@@ -438,11 +543,8 @@ fn check_lock(path: &Path, update: bool, conditioned: bool) -> Result<()> {
         println!("Updated {}", path.display());
     } else if path.try_exists()? {
         let lock = Lockfile::load(path)?;
-        // Legacy locks inherit the supported Hullyeah pin.
-        pinned.hullyeah_repo = lock.hullyeah_repo.as_ref().map(|_| hullyeah::REPO.into());
-        pinned.hullyeah_commit = lock.hullyeah_commit.as_ref().map(|_| hullyeah::REV.into());
         ensure!(
-            lock == pinned,
+            lock.matches_supported_pins(),
             "{} differs from the supported pins ({REPO} @ {REV}, Rust {TOOLCHAIN}, Hullyeah {}). Use --update-lock to replace it.",
             path.display(), hullyeah::REV
         );
@@ -546,7 +648,7 @@ mod tests {
     #[test]
     fn starter_round_trip() -> Result<()> {
         let project: ProjectManifest = toml::from_str(STARTER)?;
-        project.validate()?;
+        project.validate(Path::new("."))?;
         assert_eq!(
             project.verify.bbox_mm.as_ref().unwrap().target,
             [40.0, 25.0, 15.0]
@@ -557,8 +659,137 @@ mod tests {
     }
 
     #[test]
+    fn rejects_link_escapes_for_existing_and_new_paths() -> Result<()> {
+        let dir = tempdir()?;
+        let root = dir.path().join("project");
+        init(&root, false)?;
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside)?;
+        fs::write(outside.join("existing.pipe"), "keep")?;
+        let link = root.join("link");
+        #[cfg(windows)]
+        assert!(Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()?
+            .success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link)?;
+        let path = root.join("cub3d.toml");
+        for (from, to, field) in [
+            ("src/part.pipe", "link/existing.pipe", "source.entry"),
+            ("out/part.3mf", "link/missing/part.3mf", "outputs.mesh"),
+            ("out/preview.png", "link/preview.png", "outputs.preview"),
+            ("# passthrough", "passthrough", "outputs.passthrough"),
+            (
+                "[verify]",
+                "[condition]\nscript='link/code.hull'\n[verify]",
+                "condition.script",
+            ),
+        ] {
+            fs::write(
+                &path,
+                STARTER
+                    .replace(from, to)
+                    .replace("out/part.stl", "link/a.stl"),
+            )?;
+            let err = ProjectManifest::load(&path).unwrap_err().to_string();
+            assert!(err.contains(field) && err.contains("escapes"), "{err}");
+        }
+        assert!(!outside.join("missing").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_equivalent_destinations() -> Result<()> {
+        let dir = tempdir()?;
+        for (from, to, field) in [
+            ("src/part.pipe", "./out/./part.3mf", "source.entry"),
+            ("src/part.pipe", "out/preview.png", "source.entry"),
+            ("out/preview.png", "out/part.3mf", "outputs.preview"),
+            ("out/part.3mf", "./out/part.glb", "outputs.mesh"),
+            ("out/preview.png", "./out/part.glb", "outputs.preview"),
+            ("src/part.pipe", "./out/part.glb", "source.entry"),
+            (
+                "[verify]",
+                "[condition]\nscript='./out/part.glb'\n[verify]",
+                "condition.script",
+            ),
+            (
+                "[verify]",
+                "[condition]\nscript='./out/preview.png'\n[verify]",
+                "condition.script",
+            ),
+            (
+                "[verify]",
+                "[condition]\nscript='./out/part.3mf'\n[verify]",
+                "condition.script",
+            ),
+            #[cfg(windows)]
+            ("src/part.pipe", "OUT/PART.3MF", "source.entry"),
+        ] {
+            let p: ProjectManifest = toml::from_str(
+                &STARTER
+                    .replace("# passthrough", "passthrough")
+                    .replace(from, to),
+            )?;
+            let err = p.validate(dir.path()).unwrap_err().to_string();
+            assert!(err.contains("duplicate") && err.contains(field), "{err}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measurement_vectors_require_three_coordinates() {
+        for field in ["bbox_m", "bbox_mm", "centroid_mm"] {
+            for key in ["target", "tolerance"] {
+                for invalid in ["[1,2]", "[1,2,3,4]"] {
+                    let text = format!("{field} = {{target=[1,2,3], tolerance=[1,2,3]}}")
+                        .replace(&format!("{key}=[1,2,3]"), &format!("{key}={invalid}"));
+                    let err = toml::from_str::<Verify>(&text).unwrap_err().to_string();
+                    assert!(err.contains(&format!("{key} requires exactly 3")), "{err}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn profile_errors_list_all_incompatible_checks_and_alternatives() -> Result<()> {
+        let mut p: ProjectManifest = toml::from_str(STARTER)?;
+        p.project.profile = "game".into();
+        let err = p.validate(Path::new(".")).unwrap_err().to_string();
+        for field in [
+            "verify.bbox_mm",
+            "verify.expected_components",
+            "verify.volume_mm3",
+            "bbox_m,",
+            "uv_bounds_0_1",
+        ] {
+            assert!(err.contains(field), "{err}");
+        }
+        p.project.profile = "mesh_basic".into();
+        p.verify.require_uvs = Some(false);
+        p.verify.max_vertices = Some(10);
+        p.verify.bbox_mm = None;
+        let err = p.validate(Path::new(".")).unwrap_err().to_string();
+        for field in [
+            "verify.require_uvs",
+            "verify.max_vertices",
+            "bbox_mm",
+            "centroid_mm",
+        ] {
+            assert!(err.contains(field), "{err}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_paths_outside_project() -> Result<()> {
         for (from, to, field) in [
+            ("out/part.3mf", ":part.3mf", "outputs.mesh"),
+            ("out/part.3mf", "out/:part.3mf", "outputs.mesh"),
+            ("src/part.pipe", "src/file:stream", "source.entry"),
             ("out/part.3mf", "../part.3mf", "outputs.mesh"),
             ("out/part.3mf", "C:/part.3mf", "outputs.mesh"),
             ("out/part.3mf", "C:part.3mf", "outputs.mesh"),
@@ -570,7 +801,11 @@ mod tests {
                 .replace(from, to)
                 .replace("out/part.step", "../part.step");
             let p: ProjectManifest = toml::from_str(&text)?;
-            assert!(p.validate().unwrap_err().to_string().contains(field));
+            assert!(p
+                .validate(Path::new("."))
+                .unwrap_err()
+                .to_string()
+                .contains(field));
         }
         for path in [r"\root.png", r"\\server\share\a.png", r"out\..\a.png"] {
             assert!(project_path("outputs.preview", Path::new(path)).is_err());
@@ -635,26 +870,27 @@ mod tests {
     fn condition_validation() -> Result<()> {
         let mut p: ProjectManifest = toml::from_str(&format!("{STARTER}\n[condition]"))?;
         p.project.profile = "game".into();
+        p.verify.bbox_mm = None;
         p.verify.expected_components = None;
         p.verify.volume_mm3 = None;
         p.outputs.mesh = "part.glb".into();
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         let c = p.condition.as_mut().unwrap();
         assert_eq!(c.backend, "hullyeah");
         c.inline = Some("  ".into());
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         p.condition.as_mut().unwrap().script = Some("../part.hull".into());
         assert!(p
-            .validate()
+            .validate(Path::new("."))
             .unwrap_err()
             .to_string()
             .contains("condition.script"));
         p.condition.as_mut().unwrap().script = Some("part.hull".into());
-        p.validate()?;
+        p.validate(Path::new("."))?;
         p.condition.as_mut().unwrap().backend = "other".into();
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         p.condition = Some(toml::from_str("inline = 'fix_normals()'")?);
-        p.validate()
+        p.validate(Path::new("."))
     }
 
     #[test]
@@ -683,17 +919,17 @@ mod tests {
     fn profile_constraints_and_game_defaults() -> Result<()> {
         let mut p: ProjectManifest = toml::from_str(STARTER)?;
         p.outputs.mesh = "out/asset.GLB".into();
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         p.outputs.mesh = "out/asset.3mf".into();
         p.verify.bbox_mm = None;
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         let minimal = STARTER
             .split_once("[verify]")
             .unwrap()
             .0
             .replace("mesh_basic", "game");
         let game: ProjectManifest = toml::from_str(&format!("{minimal}[verify]"))?;
-        game.validate()?;
+        game.validate(Path::new("."))?;
         assert_eq!(game.verify.allow_open_edges, None);
         assert_eq!(game.verify.bbox_mm, None);
         Ok(())
@@ -721,20 +957,21 @@ mod tests {
         let mut p: ProjectManifest = toml::from_str(STARTER)?;
         p.verify.require_uvs = Some(false);
         assert!(p
-            .validate()
+            .validate(Path::new("."))
             .unwrap_err()
             .to_string()
             .contains("require_uvs"));
         p.verify.require_uvs = None;
         p.project.profile = "game".into();
+        p.verify.bbox_mm = None;
         p.verify.volume_mm3 = None;
         assert!(p
-            .validate()
+            .validate(Path::new("."))
             .unwrap_err()
             .to_string()
             .contains("expected_components"));
         p.verify.expected_components = None;
-        p.validate()
+        p.validate(Path::new("."))
     }
 
     #[test]
@@ -742,14 +979,14 @@ mod tests {
         for value in [-1., f64::NAN, f64::INFINITY] {
             let mut p: ProjectManifest = toml::from_str(STARTER)?;
             p.verify.bbox_mm.as_mut().unwrap().tolerance[2] = value;
-            assert!(p.validate().is_err());
+            assert!(p.validate(Path::new(".")).is_err());
             p.verify.bbox_mm.as_mut().unwrap().tolerance[2] = 0.;
-            p.validate()?;
+            p.validate(Path::new("."))?;
             p.verify.volume_mm3.as_mut().unwrap().tolerance = value;
-            assert!(p.validate().is_err());
+            assert!(p.validate(Path::new(".")).is_err());
             p.verify.volume_mm3.as_mut().unwrap().tolerance = 0.;
             p.verify.volume_mm3.as_mut().unwrap().target = f64::NAN;
-            assert!(p.validate().is_err());
+            assert!(p.validate(Path::new(".")).is_err());
         }
         Ok(())
     }
@@ -760,12 +997,16 @@ mod tests {
         p.outputs.mesh = "part.3MF".into();
         p.outputs.preview = "preview.PNG".into();
         p.outputs.passthrough = vec!["out/a.STL".into(), "b.GlB".into(), "c.STEP".into()];
-        p.validate()?;
+        p.validate(Path::new("."))?;
         p.outputs.preview = "preview.jpg".into();
-        assert!(p.validate().is_err());
+        assert!(p.validate(Path::new(".")).is_err());
         p.outputs.preview = "preview.png".into();
         p.outputs.passthrough.push("./out/./a.STL".into());
-        assert!(p.validate().unwrap_err().to_string().contains("duplicate"));
+        assert!(p
+            .validate(Path::new("."))
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate"));
         Ok(())
     }
 

@@ -100,15 +100,22 @@ impl<'a> Stage<'a> {
         let result = cmd
             .output()
             .with_context(|| format!("cannot run {}", self.bin.display()))?;
-        check_result(result.status.success(), &result.stdout).with_context(|| {
-            format!(
-                "hullyeah eval ({}): {}",
-                result.status,
-                String::from_utf8_lossy(&result.stderr).trim()
-            )
-        })?;
+        check_result(result.status.success(), &result.stdout)
+            .map_err(|err| eval_error(result.status, err, &result.stderr))?;
         Ok(args)
     }
+}
+
+fn eval_error(status: impl std::fmt::Display, err: anyhow::Error, stderr: &[u8]) -> anyhow::Error {
+    let mut message = format!("hullyeah eval ({status}): {err:#}");
+    let stderr = String::from_utf8_lossy(stderr);
+    if !stderr.trim().is_empty() {
+        message.push_str(&format!(" ({})", stderr.trim()));
+    }
+    if message.to_ascii_lowercase().contains("unknown operation") {
+        message.push_str(" (see 'hullyeah spec')");
+    }
+    anyhow::anyhow!(message)
 }
 
 fn check_result(success: bool, stdout: &[u8]) -> Result<()> {
@@ -119,11 +126,16 @@ fn check_result(success: bool, stdout: &[u8]) -> Result<()> {
     }
     let response: Response =
         serde_json::from_slice(stdout).context("invalid Hullyeah JSON response")?;
+    let errors = response.errors.join(", ");
     ensure!(
         success && response.ok && response.errors.is_empty(),
         "Hullyeah failed (ok={}): {}",
         response.ok,
-        response.errors.join(", ")
+        if errors.trim().is_empty() {
+            "no diagnostic returned"
+        } else {
+            &errors
+        }
     );
     Ok(())
 }
@@ -132,6 +144,23 @@ fn check_result(success: bool, stdout: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn eval_headline_includes_reason() {
+        let err = check_result(
+            false,
+            br#"{"ok":false,"errors":["line 1: unknown operation 'bad'"]}"#,
+        )
+        .unwrap_err();
+        let headline = eval_error(1, err, b"").to_string();
+        assert!(headline.contains("unknown operation 'bad' (see 'hullyeah spec')"));
+        let err = check_result(false, br#"{"ok":false,"errors":[]}"#).unwrap_err();
+        assert!(!eval_error(1, err, b"").to_string().trim().ends_with(':'));
+        let err = check_result(false, b"").unwrap_err();
+        assert!(eval_error(1, err, b"bad input")
+            .to_string()
+            .contains("bad input"));
+    }
 
     #[test]
     fn requires_success_and_no_errors() {

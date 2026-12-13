@@ -169,7 +169,7 @@ fn container(mut data: &[u8]) -> Result<(Document, &[u8])> {
     while !data.is_empty() {
         let size = word(&mut data)? as usize;
         let kind = word(&mut data)?;
-        ensure!(size % 4 == 0, "unaligned GLB chunk");
+        ensure!(size.is_multiple_of(4), "unaligned GLB chunk");
         let bytes = data.split_off(..size).context("truncated GLB chunk")?;
         match (index, kind) {
             (0, 0x4e4f534a) => json = Some(bytes),

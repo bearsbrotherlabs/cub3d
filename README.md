@@ -108,11 +108,28 @@ Every 750 ms the page checks `/api/version` for changes to the configured mesh, 
 - Click the project pill for verification measurements, failures and build provenance. Clicking a failure card highlights the offending edges, triangles or bounding box directly on the mesh and glides the camera to focus it (click again or press `Esc` to clear).
 - Toggle **Wire**, **BBox** and **Grid** for reference geometry. **Cut** clips along X, Y or Z from the lower to the upper bound (amber backfaces reveal the interior). **Snap** saves the canvas as a PNG without controls.
 - Open **Scene** to switch between **Dark** and **Studio** light themes, pick **Softbox**, **Warm** or **Technical** lighting, and toggle the procedural ground contact shadow. Click **Turntable** for continuous rotation (dragging stops it).
-- Toggle **Notes** to click directly on the mesh surface and drop numbered 3D pins with exact `(x, y, z)` coordinates and surface normals (saved per project in `localStorage`). Use **Copy for Agent** or **Download JSON** to hand spatial feedback directly to an AI coding agent.
+- Toggle **Notes** and click a surface to drop a numbered pin. Edits save as you type in browser `localStorage`, scoped to the manifest, mesh path and unit. Uploads use the filename and file hash. Older folder-only pins stay in storage but are excluded because their mesh cannot be verified.
+- **Copy for Agent** and **Download JSON** include displayed Z-up coordinates, face normals, bounds and absolute project paths. Check paths before sharing. Blank pins and pins with incompatible units or bounds are excluded.
+
+### Viewer HTTP API
+
+Use the loopback URL printed by `cub3d view`. If a POST includes an `Origin` header, it must match the server origin.
+
+| Method | Path | Request and JSON response |
+| --- | --- | --- |
+| GET | `/api/state` | Returns projects, active project ID, `manifest`, `mesh_path`, geometry in `mesh`, verification, build metadata, errors and `version_token`. |
+| GET | `/api/version` | Returns `{version_token}`. Fetch state when this opaque token changes. |
+| POST | `/api/select` | Send `{"id":"bracket-hole"}` using an ID from `projects[]`. Returns the newly selected state. |
+| POST | `/api/rebuild` or `/api/build` | Empty body. Forces a build and verification. Check `{ok, error, state}` and `state.verification.status`. |
+| POST | `/api/upload` | Send raw `.3mf` or `.glb` bytes with `Content-Length` (1 byte to 32 MiB). Multipart and chunked uploads are unsupported. Returns `{ok, mesh}` without changing the active project. |
+
+`Geometry.defects` appears as `mesh.defects`. Open, non-manifold and inconsistent-winding edges are zero-based index pairs into the returned Z-up `vertices[]`. GLB seam welding uses a representative vertex index for coincident positions. Each `degenerate_triangles` entry indexes `triangles[]`, whose three indices reference those same vertices. Each defect kind is capped at 2,000 samples. Use verification statistics for totals.
 
 ### Camera URLs and agent captures
 
 Append a query to the printed URL, for example `/?view=front&hud=none` or `/?view=iso&theme=studio&light=warm&grid=1`.
+
+`?theme=studio&light=warm` overrides saved preferences for this load only. Clicking theme or lighting controls saves the selection to `localStorage`. Each missing or invalid value falls back to its saved setting, then to the default. Values are case-sensitive.
 
 | Parameter | Values |
 | --- | --- |

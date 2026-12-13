@@ -168,6 +168,9 @@ fn edge_table(
             degenerate(face);
         }
         for (u, v) in [(a, b), (b, c), (c, a)] {
+            if u == v {
+                continue;
+            }
             let edge = edges.entry((u.min(v), u.max(v))).or_insert(Edge {
                 first_face: face,
                 directions: [0, 0],
@@ -273,6 +276,22 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_indices_only_contribute_real_edges() {
+        let mesh = Mesh {
+            vertices: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            triangles: vec![[0, 1, 2], [0, 0, 1], [2, 2, 2]],
+            ..Mesh::default()
+        };
+        let d = mesh_defects(&mesh, 1.);
+        assert_eq!(d.degenerate_triangles, [1, 2]);
+        assert_eq!(d.non_manifold_edges, [[0, 1]]);
+        assert_eq!(d.open_edges.len(), 2);
+        let stats = mesh_stats(&mesh);
+        assert_eq!(stats.open_edges, 2);
+        assert_eq!(stats.non_manifold_edges, 1);
+    }
 
     #[test]
     fn defects_follow_incidence_and_area_checks() {

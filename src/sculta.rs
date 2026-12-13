@@ -57,9 +57,18 @@ fn publish(staged: &Path, destination: &Path) -> Result<()> {
 fn publish_all(stage: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
     let mut backups = Vec::new();
     for (index, (_, destination)) in files.iter().enumerate() {
-        let previous = if destination.try_exists()? {
+        let previous = if destination
+            .try_exists()
+            .with_context(|| format!("cannot inspect {}", destination.display()))?
+        {
             let backup = stage.join(format!("previous-{index}"));
-            fs::copy(destination, &backup)?;
+            fs::copy(destination, &backup).with_context(|| {
+                format!(
+                    "cannot back up {} to {}",
+                    destination.display(),
+                    backup.display()
+                )
+            })?;
             Some(backup)
         } else {
             None
@@ -116,6 +125,11 @@ fn outputs_match(root: &Path, outputs: &Outputs, record: &BuildManifest) -> bool
 
 pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     let path = std::path::absolute(manifest.unwrap_or(Path::new("cub3d.toml")))?;
+    if manifest.is_none() && !path.try_exists()? {
+        bail!(
+            "Missing cub3d.toml. Use 'cd' to enter a project directory or pass --manifest <path>."
+        );
+    }
     let project = ProjectManifest::load(&path)?;
     let root = path.parent().context("manifest has no parent")?;
     let source = root.join(project.source.entry);
@@ -126,7 +140,11 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     let units = project.project.units.as_str();
     let lock = root.join("cub3d.lock");
     let pin = if lock.try_exists()? {
-        Lockfile::load(&lock)?
+        let pin = Lockfile::load(&lock)?;
+        if !pin.matches_supported_pins() {
+            eprintln!("Warning: cub3d.lock pins differ from supported toolchain pins; run 'cub3d doctor' for details.");
+        }
+        pin
     } else {
         let default = Lockfile::pinned();
         eprintln!(
@@ -174,8 +192,9 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
 
     let version = manifest::sculta_version(&bin)?;
     let parent = mesh.parent().context("mesh has no parent")?;
-    fs::create_dir_all(parent)?;
-    let stage = tempdir_in(parent)?;
+    fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    let stage = tempdir_in(parent)
+        .with_context(|| format!("cannot stage outputs in {}", parent.display()))?;
     let staged_mesh = stage.path().join(format!("part.{format}"));
     let staged_preview = stage.path().join("preview.png");
     let mut cmd = Command::new(&bin);
@@ -250,7 +269,8 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
         },
     };
     let staged_record = stage.path().join("build-manifest.json");
-    fs::write(&staged_record, serde_json::to_vec_pretty(&record)?)?;
+    fs::write(&staged_record, serde_json::to_vec_pretty(&record)?)
+        .with_context(|| format!("cannot write {}", staged_record.display()))?;
     let mut files = vec![(staged_mesh, mesh), (staged_preview, preview)];
     files.extend(exports);
     files.push((staged_record, record_path));
@@ -267,7 +287,9 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
             "{} is a directory",
             destination.display()
         );
-        fs::create_dir_all(destination.parent().context("output has no parent")?)?;
+        let parent = destination.parent().context("output has no parent")?;
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
     }
     publish_all(stage.path(), &files)?;
     Ok(BuildResult {
@@ -290,7 +312,16 @@ mod tests {
         fs::write(&files[0].0, "new mesh")?;
         fs::write(&files[1].0, "new preview")?;
         // Simulate a staged record disappearing after preflight.
-        assert!(publish_all(stage.path(), &files).is_err());
+        let error = publish_all(stage.path(), &files).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains(&files[2].1.display().to_string()));
+        fs::create_dir(&files[1].1)?;
+        let error = publish_all(stage.path(), &files).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains(&files[1].1.display().to_string()));
+        fs::remove_dir(&files[1].1)?;
         assert_eq!(fs::read_to_string(&files[0].1)?, "old mesh");
         assert!(!files[1].1.exists());
         Ok(())

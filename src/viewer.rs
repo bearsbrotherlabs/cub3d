@@ -44,8 +44,6 @@ pub fn run(path: Option<&Path>, port: Option<u16>, no_open: bool, autobuild: boo
         }
     })?;
     let url = server.url();
-    println!("Cub3D Viewer: {url}");
-    io::stdout().flush()?;
     if !no_open {
         #[cfg(windows)]
         let result = Command::new("cmd").args(["/C", "start", "", &url]).status();
@@ -101,13 +99,21 @@ struct Part {
     path: PathBuf,
 }
 
+fn clean_path(message: &str) -> String {
+    message.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "")
+}
+
+fn viewer_error(err: &anyhow::Error) -> String {
+    clean_path(&format!("{err:#}"))
+}
+
 fn discover(base: &Path, explicit: Option<&Path>) -> Result<(Vec<Part>, usize)> {
     let mut base = base.canonicalize()?;
     let requested = explicit
         .map(|p| {
             base.join(p)
                 .canonicalize()
-                .with_context(|| format!("cannot locate {}", p.display()))
+                .with_context(|| format!("cannot locate {}", clean_path(&p.to_string_lossy())))
         })
         .transpose()?;
     if let Some(path) = &requested {
@@ -156,10 +162,14 @@ fn discover(base: &Path, explicit: Option<&Path>) -> Result<(Vec<Part>, usize)> 
         let project = match ProjectManifest::load(&path) {
             Ok(m) => m.project,
             Err(e) if path != *preferred => {
-                eprintln!("Skipping {}: {e:#}", path.display());
+                eprintln!(
+                    "Skipping {}: {}",
+                    clean_path(&path.to_string_lossy()),
+                    viewer_error(&e)
+                );
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => anyhow::bail!("{}", viewer_error(&e)),
         };
         let folder = path
             .parent()
@@ -219,7 +229,7 @@ impl Viewer {
             Ok(files) => Arc::new(files),
             Err(err) if selection.is_none() => {
                 let mut state = current.state(&self.parts);
-                let error = format!("{err:#}");
+                let error = viewer_error(&err);
                 state.build_error = Some(&error);
                 return rebuild_response(&state);
             }
@@ -258,6 +268,9 @@ fn start_server(
     let (parts, index) = discover(base, path)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .with_context(|| format!("cannot bind viewer to 127.0.0.1:{port}"))?;
+    let addr = listener.local_addr()?;
+    println!("Cub3D Viewer: http://{addr}");
+    io::stdout().flush()?;
     let active = Files::open(&parts[index], autobuild, false)?;
     let viewer = Arc::new(Viewer {
         parts,
@@ -265,7 +278,6 @@ fn start_server(
         changes: Mutex::new(()),
         active: Mutex::new(Arc::new(active)),
     });
-    let addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
     let worker = thread::spawn(move || {
@@ -282,6 +294,15 @@ fn start_server(
                 clients.push(thread::spawn(move || {
                     let _ = serve(stream, &viewer);
                 }));
+            } else {
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                let _ = respond(
+                    stream,
+                    "503 Service Unavailable",
+                    "application/json",
+                    br#"{"ok":false,"error":"viewer busy, retry shortly"}"#,
+                    "Retry-After: 1\r\n",
+                );
             }
         }
         for client in clients {
@@ -298,6 +319,7 @@ fn start_server(
 
 struct Files {
     id: String,
+    manifest: PathBuf,
     failure: Option<(String, String)>,
     project: Project,
     mesh: PathBuf,
@@ -309,6 +331,8 @@ struct Files {
 struct State<'a> {
     projects: &'a [Part],
     active_project: &'a str,
+    manifest: String,
+    mesh_path: String,
     build_error: Option<&'a str>,
     version_token: String,
     project_name: &'a str,
@@ -327,6 +351,7 @@ impl Files {
         let manifest = ProjectManifest::load(&part.path)?;
         let mut files = Self {
             id: part.id.clone(),
+            manifest: part.path.clone(),
             project: manifest.project,
             mesh: root.join(manifest.outputs.mesh),
             report: root.join("out/verification.json"),
@@ -337,7 +362,7 @@ impl Files {
             if let Err(err) = crate::sculta::build(Some(&part.path), force)
                 .and_then(|_| crate::verify::verify_project(&part.path, false))
             {
-                files.failure = Some((files.artifacts(), format!("{err:#}")));
+                files.failure = Some((files.artifacts(), viewer_error(&err)));
             }
         }
         Ok(files)
@@ -375,7 +400,7 @@ impl Files {
         let (version_token, build_error) = self.version();
         let (mesh, mesh_error) = match Geometry::load(&self.mesh) {
             Ok(data) => (Some(data), None),
-            Err(err) => (None, Some(format!("{err:#}"))),
+            Err(err) => (None, Some(viewer_error(&err))),
         };
         let read_json = |path: &Path| serde_json::from_slice(&fs::read(path).ok()?).ok();
         let modified = |path: &Path| path.metadata().ok()?.modified().ok();
@@ -388,6 +413,8 @@ impl Files {
             version_token,
             projects,
             active_project: &self.id,
+            manifest: clean_path(&self.manifest.to_string_lossy()),
+            mesh_path: clean_path(&self.mesh.to_string_lossy()),
             build_error,
             project_name: &self.project.name,
             profile: &self.project.profile,
@@ -452,7 +479,13 @@ impl Geometry {
 
 const MAX_UPLOAD: u64 = 32 * 1024 * 1024;
 
-fn post(viewer: &Viewer, path: &str, mut input: impl Read, length: u64) -> Result<Vec<u8>> {
+fn post(
+    viewer: &Viewer,
+    path: &str,
+    mut input: impl Read,
+    length: u64,
+    multipart: bool,
+) -> Result<Vec<u8>> {
     match path {
         "/api/select" => {
             ensure!(length <= 16384, "Selection too large");
@@ -465,14 +498,18 @@ fn post(viewer: &Viewer, path: &str, mut input: impl Read, length: u64) -> Resul
             let selection: Selection = serde_json::from_slice(&data)?;
             viewer.change(Some(&selection.id))
         }
-        "/api/rebuild" => viewer.change(None),
+        "/api/build" | "/api/rebuild" => viewer.change(None),
         "/api/upload" | "/api/upload-3mf" => {
+            const RAW: &str =
+                "Send raw .3mf or .glb file bytes with Content-Length, not multipart/form-data.";
+            ensure!(!multipart, "{RAW}");
             ensure!(
                 length > 0 && length <= MAX_UPLOAD,
                 "Choose a nonempty .3mf or .glb file up to 32 MB"
             );
             let mut data = vec![0; length as usize];
             input.read_exact(&mut data).context("Incomplete upload")?;
+            ensure!(!data.starts_with(b"--"), "{RAW}");
             #[derive(Serialize)]
             struct Upload {
                 ok: bool,
@@ -502,6 +539,7 @@ fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
         length,
         host,
         origin,
+        multipart,
     } = match read_headers(&mut input) {
         Ok(headers) => headers,
         Err(err) => {
@@ -510,6 +548,7 @@ fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
                 "400 Bad Request",
                 "text/plain",
                 err.to_string().as_bytes(),
+                "",
             )
         }
     };
@@ -527,7 +566,11 @@ fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
         _ if !matches!(host.split(':').next(), Some("127.0.0.1" | "localhost"))
             || (method == "POST" && origin.is_some_and(|o| o != format!("http://{host}"))) =>
         {
-            ("403 Forbidden", "text/plain", b"Forbidden".as_slice())
+            (
+                "403 Forbidden",
+                "text/plain",
+                b"Only loopback Host and matching Origin headers are allowed.".as_slice(),
+            )
         }
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", HTML.as_bytes()),
         ("GET", "/api/state") => {
@@ -540,15 +583,33 @@ fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
             )?;
             ("200 OK", json, body.as_slice())
         }
-        ("POST", "/api/select" | "/api/rebuild" | "/api/upload" | "/api/upload-3mf") => {
-            let status = match post(viewer, path, input, length.unwrap_or(0)) {
+        (_, "/api/state" | "/api/version") => {
+            return respond(
+                stream,
+                "405 Method Not Allowed",
+                "text/plain",
+                b"Use GET",
+                "Allow: GET\r\n",
+            );
+        }
+        (_, "/api/select" | "/api/build" | "/api/rebuild" | "/api/upload" | "/api/upload-3mf") => {
+            if method != "POST" {
+                return respond(
+                    stream,
+                    "405 Method Not Allowed",
+                    "text/plain",
+                    b"Use POST",
+                    "Allow: POST\r\n",
+                );
+            }
+            let status = match post(viewer, path, input, length.unwrap_or(0), multipart) {
                 Ok(data) => {
                     body = data;
                     "200 OK"
                 }
                 Err(e) => {
                     body = serde_json::to_vec(
-                        &serde_json::json!({"ok":false,"error":format!("{e:#}")}),
+                        &serde_json::json!({"ok":false,"error":viewer_error(&e)}),
                     )?;
                     "400 Bad Request"
                 }
@@ -557,7 +618,7 @@ fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
         }
         _ => ("404 Not Found", "text/plain", b"Not Found".as_slice()),
     };
-    respond(stream, status, mime, bytes)
+    respond(stream, status, mime, bytes, "")
 }
 
 struct Headers {
@@ -565,6 +626,7 @@ struct Headers {
     length: Option<u64>,
     host: String,
     origin: Option<String>,
+    multipart: bool,
 }
 
 fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
@@ -573,6 +635,7 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
     let mut length = None;
     let mut host = String::new();
     let mut origin = None;
+    let mut multipart = false;
     loop {
         let line = lines.next().context("Incomplete headers")??;
         if line.is_empty() {
@@ -583,6 +646,7 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
         match key.to_ascii_lowercase().as_str() {
             "host" => host = value.to_ascii_lowercase(),
             "origin" => origin = Some(value.to_ascii_lowercase()),
+            "content-type" => multipart |= value.to_ascii_lowercase().starts_with("multipart/"),
             "content-length" => {
                 ensure!(length.is_none(), "Duplicate length");
                 length = Some(value.parse::<u64>()?);
@@ -596,14 +660,21 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
         length,
         host,
         origin,
+        multipart,
     })
 }
 
-fn respond(mut stream: TcpStream, status: &str, mime: &str, bytes: &[u8]) -> Result<()> {
-    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
+fn respond(
+    mut stream: TcpStream,
+    status: &str,
+    mime: &str,
+    bytes: &[u8],
+    headers: &str,
+) -> Result<()> {
+    write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
     stream.write_all(bytes)?;
     stream.flush()?;
-    if status == "400 Bad Request" {
+    if !status.starts_with('2') {
         // Send EOF before draining a rejected upload. Closing with unread data can reset TCP.
         stream.shutdown(Shutdown::Write)?;
         stream.set_read_timeout(Some(Duration::from_millis(50)))?;
@@ -706,6 +777,10 @@ mod tests {
             .starts_with("HTTP/1.1 404 Not Found"));
         let state = json(&server, "/api/state")?;
         assert_eq!(state["project_name"], "part");
+        for (key, file) in [("manifest", "cub3d.toml"), ("mesh_path", "part.3mf")] {
+            let path = Path::new(state[key].as_str().unwrap());
+            assert!(path.is_absolute() && path.ends_with(file));
+        }
         assert_eq!(state["profile"], "mesh_basic");
         assert_eq!(state["units"], "mm");
         let mesh = &state["mesh"];
@@ -897,6 +972,9 @@ mod tests {
         }
         fs::remove_file(dir.path().join("src/part.pipe"))?;
         let failed = send(&server, "/api/rebuild", b"", 200)?;
+        let alias = send(&server, "/api/build", b"", 200)?;
+        assert_eq!(alias["error"], failed["error"]);
+        assert!(!alias["error"].as_str().unwrap().contains(r"\\?\"));
         assert_eq!(failed["ok"], false);
         assert!(failed["error"].is_string());
         assert_eq!(failed["state"]["mesh"], state["mesh"]);
@@ -932,6 +1010,7 @@ mod tests {
         let path = dir.path().join("cub3d.toml");
         let mut p = ProjectManifest::load(&path)?;
         p.project.profile = "game".into();
+        p.verify.bbox_mm = None;
         p.verify.expected_components = None;
         p.verify.volume_mm3 = None;
         p.outputs.mesh = "cube.glb".into();
@@ -949,6 +1028,81 @@ mod tests {
         );
         assert_eq!(send(&server, "/api/upload", b"glTF", 400)?["ok"], false);
         Ok(())
+    }
+
+    #[test]
+    fn busy_viewer_returns_retry_response() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let server = start_server(dir.path(), None, 0, false)?;
+        let idle = (0..8)
+            .map(|_| TcpStream::connect(server.addr))
+            .collect::<io::Result<Vec<_>>>()?;
+        let (head, body) = get(&server, "/api/state")?;
+        assert!(head.starts_with("HTTP/1.1 503 Service Unavailable"));
+        assert!(head.contains("Retry-After: 1"));
+        assert_eq!(body, r#"{"ok":false,"error":"viewer busy, retry shortly"}"#);
+        drop(idle);
+        Ok(())
+    }
+
+    #[test]
+    fn api_methods_and_upload_errors() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let server = start_server(dir.path(), None, 0, false)?;
+        for (method, route, allowed) in [
+            ("PUT", "upload", "POST"),
+            ("GET", "upload-3mf", "POST"),
+            ("GET", "select", "POST"),
+            ("GET", "build", "POST"),
+            ("GET", "rebuild", "POST"),
+            ("POST", "state", "GET"),
+            ("POST", "version", "GET"),
+        ] {
+            let (headers, _) = request(&server, method, &format!("/api/{route}"), b"")?;
+            assert!(headers.starts_with("HTTP/1.1 405 Method Not Allowed"));
+            assert!(headers.contains(&format!("Allow: {allowed}")));
+        }
+        let bad = send(&server, "/api/upload", b"--boundary", 400)?;
+        assert!(bad["error"].as_str().unwrap().contains("raw .3mf or .glb"));
+        for (header, code, message) in [
+            (
+                "Content-Type: Multipart/form-data; boundary=X",
+                400,
+                "Content-Length, not multipart/form-data",
+            ),
+            (
+                "Host: example.com",
+                403,
+                "loopback Host and matching Origin",
+            ),
+            (
+                "Origin: http://example.com",
+                403,
+                "loopback Host and matching Origin",
+            ),
+        ] {
+            let mut client = TcpStream::connect(server.addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(5)))?;
+            write!(client, "POST /api/upload HTTP/1.1\r\nHost: {}\r\n{header}\r\nContent-Length: 4\r\n\r\nglTF",server.addr)?;
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {code}")) && response.contains(message),
+                "{response}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn readable_windows_errors() {
+        assert_eq!(clean_path(r"cannot open \\?\C:\foo"), r"cannot open C:\foo");
+        assert_eq!(
+            clean_path(r"cannot open \\?\UNC\host\share"),
+            r"cannot open \\host\share"
+        );
     }
 
     #[test]
