@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
 };
 
@@ -43,6 +43,7 @@ expected_components = 1
 "#;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectManifest {
     pub schema_version: String,
     pub project: Project,
@@ -54,6 +55,7 @@ pub struct ProjectManifest {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Condition {
     #[serde(default = "default_hullyeah")]
     pub backend: String,
@@ -68,6 +70,7 @@ fn default_hullyeah() -> String {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Project {
     pub name: String,
     pub profile: String,
@@ -75,11 +78,13 @@ pub struct Project {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Source {
     pub entry: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Outputs {
     pub mesh: PathBuf,
     pub preview: PathBuf,
@@ -88,6 +93,7 @@ pub struct Outputs {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Verify {
     #[serde(default)]
     pub bbox_mm: Option<Measurement<[f64; 3]>>,
@@ -108,18 +114,41 @@ pub struct Verify {
     pub centroid_mm: Option<Measurement<[f64; 3]>>,
     pub volume_mm3: Option<Measurement<f64>>,
     pub max_triangles: Option<usize>,
-    #[serde(default = "one_component")]
-    pub expected_components: usize,
-}
-
-fn one_component() -> usize {
-    1
+    pub expected_components: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Measurement<T> {
     pub target: T,
     pub tolerance: T,
+}
+
+fn validate_measurement(field: &str, targets: &[f64], tolerances: &[f64]) -> Result<()> {
+    ensure!(
+        targets.iter().all(|v| v.is_finite()),
+        "verify.{field}.target must be finite"
+    );
+    ensure!(
+        tolerances.iter().all(|&v| v.is_finite() && v >= 0.),
+        "verify.{field}.tolerance must be finite and nonnegative"
+    );
+    Ok(())
+}
+
+fn project_path(field: &str, path: &Path) -> Result<()> {
+    // Also reject Windows escapes when validating a project on Unix.
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    ensure!(
+        !normalized.is_empty()
+            && normalized.as_bytes().get(1) != Some(&b':')
+            && Path::new(&normalized)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
+        "{field} must be a project-relative path without '..', got '{}'",
+        path.display()
+    );
+    Ok(())
 }
 
 impl ProjectManifest {
@@ -152,18 +181,18 @@ impl ProjectManifest {
             self.project.units,
             self.project.profile
         );
+        project_path("source.entry", &self.source.entry)?;
+        project_path("outputs.mesh", &self.outputs.mesh)?;
+        project_path("outputs.preview", &self.outputs.preview)?;
         let format = crate::mesh::format(&self.outputs.mesh)?;
         if let Some(cond) = &self.condition {
             ensure!(
                 cond.backend == "hullyeah",
                 "condition.backend must be hullyeah"
             );
-            ensure!(
-                cond.script
-                    .as_ref()
-                    .is_none_or(|p| !p.as_os_str().is_empty()),
-                "condition.script cannot be empty"
-            );
+            if let Some(script) = &cond.script {
+                project_path("condition.script", script)?;
+            }
             ensure!(
                 cond.script.is_some() || cond.inline.as_ref().is_some_and(|s| !s.trim().is_empty()),
                 "condition requires a script or non-empty inline code"
@@ -173,20 +202,67 @@ impl ProjectManifest {
                 "Hullyeah conditioning requires a .glb output"
             );
         }
-        if !self.is_game() {
+        ensure!(
+            self.outputs
+                .preview
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
+            "outputs.preview must end in .png"
+        );
+        let v = &self.verify;
+        let incompatible: &[(&str, bool)] = if self.is_game() {
+            &[
+                ("expected_components", v.expected_components.is_some()),
+                ("expected_genus", v.expected_genus.is_some()),
+                ("centroid_mm", v.centroid_mm.is_some()),
+                ("volume_mm3", v.volume_mm3.is_some()),
+            ]
+        } else {
             ensure!(format == "3mf", "mesh_basic outputs.mesh must end in .3mf");
+            ensure!(v.bbox_mm.is_some(), "mesh_basic requires verify.bbox_mm");
+            &[
+                ("bbox_m", v.bbox_m.is_some()),
+                ("max_vertices", v.max_vertices.is_some()),
+                ("allow_open_edges", v.allow_open_edges.is_some()),
+                ("require_normals", v.require_normals.is_some()),
+                ("require_uvs", v.require_uvs.is_some()),
+                ("uv_bounds_0_1", v.uv_bounds_0_1.is_some()),
+            ]
+        };
+        for &(field, present) in incompatible {
             ensure!(
-                self.verify.bbox_mm.is_some(),
-                "mesh_basic requires verify.bbox_mm"
+                !present,
+                "verify.{field} is not supported for profile {}",
+                self.project.profile
             );
-            ensure!(self.verify.bbox_m.is_none(), "bbox_m requires game profile");
         }
+        for (field, measurement) in [
+            ("bbox_mm", &v.bbox_mm),
+            ("bbox_m", &v.bbox_m),
+            ("centroid_mm", &v.centroid_mm),
+        ] {
+            if let Some(m) = measurement {
+                validate_measurement(field, &m.target, &m.tolerance)?;
+            }
+        }
+        if let Some(m) = &v.volume_mm3 {
+            validate_measurement("volume_mm3", &[m.target], &[m.tolerance])?;
+        }
+        let mut exports = std::collections::HashSet::new();
         for path in &self.outputs.passthrough {
+            project_path("outputs.passthrough", path)?;
+            let key = path.strip_prefix(".").unwrap_or(path);
+            #[cfg(windows)]
+            let key = PathBuf::from(key.to_string_lossy().to_lowercase());
             ensure!(
-                matches!(
-                    path.extension().and_then(|s| s.to_str()),
-                    Some("stl" | "glb" | "step")
-                ),
+                exports.insert(key),
+                "duplicate outputs.passthrough entry {}",
+                path.display()
+            );
+            ensure!(
+                path.extension().is_some_and(|ext| ["stl", "glb", "step"]
+                    .iter()
+                    .any(|s| ext.eq_ignore_ascii_case(s))),
                 "unsupported passthrough export {}",
                 path.display()
             );
@@ -196,6 +272,7 @@ impl ProjectManifest {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Lockfile {
     pub sculta_repo: String,
     pub sculta_commit: String,
@@ -273,12 +350,22 @@ pub fn init(dir: &Path, force: bool) -> Result<()> {
                     "{} already exists, use --force to overwrite",
                     path.display()
                 );
+                ensure!(
+                    !meta.permissions().readonly(),
+                    "{} is read-only",
+                    path.display()
+                );
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .with_context(|| format!("cannot write {}", path.display()))?;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e).with_context(|| format!("cannot inspect {}", path.display())),
         }
     }
-    fs::create_dir_all(dir.join("src"))?;
+    let src = dir.join("src");
+    fs::create_dir_all(&src).with_context(|| format!("cannot create {}", src.display()))?;
     for (path, contents) in files {
         fs::OpenOptions::new()
             .write(true)
@@ -414,6 +501,13 @@ pub(crate) fn sha256(path: &Path) -> Result<String> {
 }
 
 pub fn doctor(manifest: Option<&Path>, update_lock: bool) -> Result<()> {
+    let path = manifest.unwrap_or_else(|| Path::new("cub3d.toml"));
+    let exists = path.try_exists()?;
+    ensure!(
+        !update_lock || exists,
+        "Cannot update cub3d.lock without {}. Run `cub3d init` or pass `--manifest <path>`.",
+        path.display()
+    );
     let install = format!(
         "Install with Rust {TOOLCHAIN}:\ncargo install --git {REPO} --rev {REV} --locked sculta-cli"
     );
@@ -431,14 +525,13 @@ pub fn doctor(manifest: Option<&Path>, update_lock: bool) -> Result<()> {
     println!("Binary SHA-256: {}", sha256(&bin)?);
     println!("The version string alone cannot confirm the compiled Git revision.");
 
-    let path = manifest.unwrap_or_else(|| Path::new("cub3d.toml"));
     let lock = path.with_file_name("cub3d.lock");
-    let has_project = manifest.is_some() || path.try_exists()?;
+    let has_project = exists || manifest.is_some();
     let conditioned = has_project && ProjectManifest::load(path)?.condition.is_some();
     crate::hullyeah::doctor(conditioned)?;
     if has_project {
         println!("Validated {}", path.display());
-    } else if !update_lock && !lock.try_exists()? {
+    } else if !lock.try_exists()? {
         println!("No Cub3D project in current directory; run `cub3d init` to scaffold one.");
         return Ok(());
     }
@@ -464,6 +557,28 @@ mod tests {
     }
 
     #[test]
+    fn rejects_paths_outside_project() -> Result<()> {
+        for (from, to, field) in [
+            ("out/part.3mf", "../part.3mf", "outputs.mesh"),
+            ("out/part.3mf", "C:/part.3mf", "outputs.mesh"),
+            ("out/part.3mf", "C:part.3mf", "outputs.mesh"),
+            ("out/preview.png", "/preview.png", "outputs.preview"),
+            ("src/part.pipe", "src/../part.pipe", "source.entry"),
+            ("# passthrough", "passthrough", "outputs.passthrough"),
+        ] {
+            let text = STARTER
+                .replace(from, to)
+                .replace("out/part.step", "../part.step");
+            let p: ProjectManifest = toml::from_str(&text)?;
+            assert!(p.validate().unwrap_err().to_string().contains(field));
+        }
+        for path in [r"\root.png", r"\\server\share\a.png", r"out\..\a.png"] {
+            assert!(project_path("outputs.preview", Path::new(path)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_unsupported_settings_on_load() -> Result<()> {
         let dir = tempdir()?;
         let path = dir.path().join("cub3d.toml");
@@ -476,6 +591,20 @@ mod tests {
             let err = ProjectManifest::load(&path).unwrap_err();
             assert!(err.to_string().contains(field), "{err}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn init_names_blocked_source_directory() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let src = dir.path().join("src");
+        fs::write(&src, "keep")?;
+        for force in [false, true] {
+            let err = init(dir.path(), force).unwrap_err();
+            assert!(err.to_string().contains(&src.display().to_string()));
+            assert!(!dir.path().join("cub3d.toml").exists());
+        }
+        assert_eq!(fs::read_to_string(src)?, "keep");
         Ok(())
     }
 
@@ -506,12 +635,20 @@ mod tests {
     fn condition_validation() -> Result<()> {
         let mut p: ProjectManifest = toml::from_str(&format!("{STARTER}\n[condition]"))?;
         p.project.profile = "game".into();
+        p.verify.expected_components = None;
+        p.verify.volume_mm3 = None;
         p.outputs.mesh = "part.glb".into();
         assert!(p.validate().is_err());
         let c = p.condition.as_mut().unwrap();
         assert_eq!(c.backend, "hullyeah");
         c.inline = Some("  ".into());
         assert!(p.validate().is_err());
+        p.condition.as_mut().unwrap().script = Some("../part.hull".into());
+        assert!(p
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("condition.script"));
         p.condition.as_mut().unwrap().script = Some("part.hull".into());
         p.validate()?;
         p.condition.as_mut().unwrap().backend = "other".into();
@@ -559,6 +696,94 @@ mod tests {
         game.validate()?;
         assert_eq!(game.verify.allow_open_edges, None);
         assert_eq!(game.verify.bbox_mm, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_keys() -> Result<()> {
+        for text in [
+            STARTER.replace("volume_mm3", "volum_mm3"),
+            STARTER.replace("tolerance =", "tol ="),
+            format!("unknown = 0\n{STARTER}"),
+        ] {
+            assert!(toml::from_str::<ProjectManifest>(&text)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field"));
+        }
+        let lock = toml::to_string(&Lockfile::pinned())?;
+        assert!(toml::from_str::<Lockfile>(&format!("{lock}\nunknown = 0")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_inapplicable_checks_even_at_default_values() -> Result<()> {
+        let mut p: ProjectManifest = toml::from_str(STARTER)?;
+        p.verify.require_uvs = Some(false);
+        assert!(p
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("require_uvs"));
+        p.verify.require_uvs = None;
+        p.project.profile = "game".into();
+        p.verify.volume_mm3 = None;
+        assert!(p
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("expected_components"));
+        p.verify.expected_components = None;
+        p.validate()
+    }
+
+    #[test]
+    fn validates_measurements() -> Result<()> {
+        for value in [-1., f64::NAN, f64::INFINITY] {
+            let mut p: ProjectManifest = toml::from_str(STARTER)?;
+            p.verify.bbox_mm.as_mut().unwrap().tolerance[2] = value;
+            assert!(p.validate().is_err());
+            p.verify.bbox_mm.as_mut().unwrap().tolerance[2] = 0.;
+            p.validate()?;
+            p.verify.volume_mm3.as_mut().unwrap().tolerance = value;
+            assert!(p.validate().is_err());
+            p.verify.volume_mm3.as_mut().unwrap().tolerance = 0.;
+            p.verify.volume_mm3.as_mut().unwrap().target = f64::NAN;
+            assert!(p.validate().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn validates_extensions_and_distinct_exports() -> Result<()> {
+        let mut p: ProjectManifest = toml::from_str(STARTER)?;
+        p.outputs.mesh = "part.3MF".into();
+        p.outputs.preview = "preview.PNG".into();
+        p.outputs.passthrough = vec!["out/a.STL".into(), "b.GlB".into(), "c.STEP".into()];
+        p.validate()?;
+        p.outputs.preview = "preview.jpg".into();
+        assert!(p.validate().is_err());
+        p.outputs.preview = "preview.png".into();
+        p.outputs.passthrough.push("./out/./a.STL".into());
+        assert!(p.validate().unwrap_err().to_string().contains("duplicate"));
+        Ok(())
+    }
+
+    #[test]
+    fn force_checks_readonly_lock_before_overwriting() -> Result<()> {
+        let dir = tempdir()?;
+        init(dir.path(), false)?;
+        let manifest = dir.path().join("cub3d.toml");
+        fs::write(&manifest, "custom")?;
+        let lock = dir.path().join("cub3d.lock");
+        let original = lock.metadata()?.permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&lock, readonly)?;
+        let result = init(dir.path(), true);
+        fs::set_permissions(lock, original)?;
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(manifest)?, "custom");
         Ok(())
     }
 }

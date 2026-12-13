@@ -16,17 +16,9 @@ pub fn mesh_stats(mesh: &Mesh) -> MeshStats {
             .count(),
         ..MeshStats::default()
     };
-    let volumes = topology(mesh, &mut stats);
-    // Keep native XYZ bounds (Y-up for GLB). Only millimeter meshes get
-    // *_mm and *_mm3 fields, even for a 3MF declaring meters.
-    if stats.nan_vertices > 0 {
-        return stats;
-    }
-    if mesh.unit == "millimeter" {
-        stats.volume_mm3 = Some(volumes.iter().sum());
-        stats.shell_volumes_mm3 = volumes;
-    }
-    if !mesh.vertices.is_empty() {
+    let mut extent = 0.;
+    // Keep native XYZ bounds (Y-up for GLB).
+    if stats.nan_vertices == 0 && !mesh.vertices.is_empty() {
         let mut min = mesh.vertices[0];
         let mut max = min;
         for p in &mesh.vertices {
@@ -36,6 +28,7 @@ pub fn mesh_stats(mesh: &Mesh) -> MeshStats {
             }
         }
         let size = sub(max, min);
+        extent = size.into_iter().fold(0., f64::max);
         if mesh.unit == "meter" {
             stats.bbox_min_m = Some(min);
             stats.bbox_max_m = Some(max);
@@ -45,6 +38,11 @@ pub fn mesh_stats(mesh: &Mesh) -> MeshStats {
             stats.bbox_max_mm = Some(max);
             stats.bbox_size_mm = Some(size);
         }
+    }
+    let volumes = topology(mesh, &mut stats, extent);
+    if stats.nan_vertices == 0 && mesh.unit == "millimeter" {
+        stats.volume_mm3 = Some(volumes.iter().sum());
+        stats.shell_volumes_mm3 = volumes;
     }
     stats
 }
@@ -67,13 +65,38 @@ struct Edge {
     directions: [usize; 2],
 }
 
-fn topology(mesh: &Mesh, stats: &mut MeshStats) -> Vec<f64> {
+// GLB attribute seams split positions. Use exact coordinates (including signed
+// zero equality) only for connectivity, retaining the original vertex budget.
+fn position_ids(vertices: &[Point]) -> Vec<usize> {
+    let mut ids = HashMap::new();
+    vertices
+        .iter()
+        .enumerate()
+        .map(|(i, point)| {
+            if !point.iter().all(|x| x.is_finite()) {
+                return i;
+            }
+            let key = point.map(|x| if x == 0. { 0 } else { x.to_bits() });
+            *ids.entry(key).or_insert(i)
+        })
+        .collect()
+}
+
+fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
+    let ids = mesh.weld_seams.then(|| position_ids(&mesh.vertices));
+    let face_ids = |face: [usize; 3]| match &ids {
+        Some(ids) => face.map(|i| ids[i]),
+        None => face,
+    };
+    let area_epsilon = 2e-12 * extent.powi(2);
+    let volume_epsilon = 1e-12 * extent.powi(3);
     let mut edges = HashMap::new();
     let mut neighbors = vec![Vec::new(); mesh.triangles.len()];
-    for (face, &[a, b, c]) in mesh.triangles.iter().enumerate() {
+    for (face, &triangle) in mesh.triangles.iter().enumerate() {
+        let [a, b, c] = face_ids(triangle);
         let [p, q, r] = [a, b, c].map(|i| mesh.vertices[i]);
         let [x, y, z] = cross(sub(q, p), sub(r, p));
-        if a == b || b == c || c == a || x.hypot(y).hypot(z) <= 2e-12 {
+        if a == b || b == c || c == a || x.hypot(y).hypot(z) <= area_epsilon {
             stats.degenerate_triangles += 1;
         }
         for (u, v) in [(a, b), (b, c), (c, a)] {
@@ -111,7 +134,7 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats) -> Vec<f64> {
             }
             seen[face] = true;
             face_count += 1;
-            let [i, j, k] = mesh.triangles[face];
+            let [i, j, k] = face_ids(mesh.triangles[face]);
             vertices.extend([i, j, k]);
             for (u, v) in [(i, j), (j, k), (k, i)] {
                 // All faces incident to an edge belong to this shell. Count it once.
@@ -151,7 +174,7 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats) -> Vec<f64> {
     if mesh.unit == "millimeter"
         && stats.nan_vertices == 0
         && total_six_volume.is_finite()
-        && total_six_volume.abs() / 6. > 1e-12
+        && total_six_volume.abs() / 6. > volume_epsilon
     {
         let centroid = moment.map(|m| m / total_six_volume);
         stats.centroid_mm = centroid.iter().all(|x| x.is_finite()).then_some(centroid);

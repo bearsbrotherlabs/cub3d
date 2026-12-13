@@ -290,10 +290,10 @@ impl Reader<'_> {
         let mirrored = a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e) < 0.;
         for p in &model.primitives {
             let mode = p.mode.unwrap_or(4);
-            ensure!(mode <= 6, "invalid primitive mode");
-            if mode != 4 {
-                continue;
-            }
+            ensure!(
+                mode == 4,
+                "unsupported primitive mode {mode}, expected TRIANGLES (4)"
+            );
             let pos = self.elements(
                 *p.attributes.get("POSITION").context("missing POSITION")?,
                 "VEC3",
@@ -344,6 +344,10 @@ impl Reader<'_> {
             for j in 0..pos.count {
                 let [x, y, z] = pos.vec3(j);
                 let [x, y, z, _] = apply(m, [x, y, z, 1.]);
+                ensure!(
+                    [x, y, z].into_iter().all(f64::is_finite),
+                    "non-finite POSITION"
+                );
                 mesh.vertices.push([x, y, z]);
             }
             for j in (0..count).step_by(3) {
@@ -378,6 +382,7 @@ pub fn parse(bytes: &[u8]) -> Result<GlbMesh> {
         "expected glTF 2.x"
     );
     let mut out = GlbMesh::default();
+    out.mesh.weld_seams = true;
     out.mesh.unit = "meter".into();
     out.info = GlbInfo {
         gltf_version: version.into(),
@@ -574,5 +579,30 @@ pub(crate) mod tests {
         bin[256] = 8;
         assert!(parse(&pack(doc, bin)).is_err());
         assert!(parse(&pack(json!({"asset":{"version":"2.0"}}), vec![])).is_ok());
+    }
+
+    #[test]
+    fn rejects_mixed_modes_and_nonfinite_positions() {
+        let (doc, bin) = fixture();
+        for mode in [0, 1, 2, 3, 5, 6, 7] {
+            let mut mixed = doc.clone();
+            let mut extra = mixed["meshes"][0]["primitives"][0].clone();
+            extra["mode"] = json!(mode);
+            mixed["meshes"][0]["primitives"]
+                .as_array_mut()
+                .unwrap()
+                .push(extra);
+            let err = parse(&pack(mixed, bin.clone())).err().unwrap();
+            assert!(err.to_string().contains("primitive mode"), "{err}");
+        }
+        for value in [f32::NAN, f32::INFINITY] {
+            let mut data = bin.clone();
+            data[..4].copy_from_slice(&value.to_le_bytes());
+            assert!(parse(&pack(doc.clone(), data))
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("POSITION"));
+        }
     }
 }

@@ -54,7 +54,7 @@ fn publish(staged: &Path, destination: &Path) -> Result<()> {
 
 // Each rename is atomic. Keep copies until the last rename commits the record,
 // so a later I/O error can also roll back earlier replacements.
-fn publish_conditioned(stage: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
+fn publish_all(stage: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
     let mut backups = Vec::new();
     for (index, (_, destination)) in files.iter().enumerate() {
         let previous = if destination.try_exists()? {
@@ -124,11 +124,6 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     let preview = root.join(&outputs.preview);
     let format = crate::mesh::format(&mesh)?;
     let units = project.project.units.as_str();
-    ensure!(
-        preview.extension().is_some_and(|ext| ext == "png"),
-        "outputs.preview must end in .png"
-    );
-
     let lock = root.join("cub3d.lock");
     let pin = if lock.try_exists()? {
         Lockfile::load(&lock)?
@@ -198,10 +193,12 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     }
     let mut exports = Vec::new();
     for (index, export) in outputs.passthrough.iter().enumerate() {
-        let staged = stage
-            .path()
-            .join(format!("export-{index}"))
-            .with_extension(export.extension().context("export has no extension")?);
+        let staged = stage.path().join(format!("export-{index}")).with_extension(
+            export
+                .extension()
+                .context("export has no extension")?
+                .to_ascii_lowercase(),
+        );
         cmd.arg("--out").arg(&staged);
         exports.push((staged, root.join(export)));
     }
@@ -210,8 +207,13 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     let result = cmd
         .output()
         .with_context(|| format!("cannot run {}", bin.display()))?;
-    check_result(result.status.success(), &result.stdout, &result.stderr)
-        .map_err(|err| anyhow::anyhow!("sculta eval ({}): {err}", result.status))?;
+    check_result(result.status.success(), &result.stdout, &result.stderr).map_err(|err| {
+        if result.status.success() {
+            err
+        } else {
+            anyhow::anyhow!("sculta eval ({}): {err}", result.status)
+        }
+    })?;
 
     let condition_command = stage2
         .map(|c| c.run(&intermediate, &staged_mesh, &staged_preview))
@@ -267,14 +269,7 @@ pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
         );
         fs::create_dir_all(destination.parent().context("output has no parent")?)?;
     }
-    if stage2.is_some() {
-        publish_conditioned(stage.path(), &files)?;
-    } else {
-        for (staged, destination) in files {
-            publish(&staged, &destination)
-                .with_context(|| format!("cannot publish {}", destination.display()))?;
-        }
-    }
+    publish_all(stage.path(), &files)?;
     Ok(BuildResult {
         outputs: record.artifacts,
         cached: false,
@@ -286,7 +281,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn conditioned_publish_rolls_back_on_late_io_error() -> Result<()> {
+    fn publish_rolls_back_on_late_io_error() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let stage = tempdir_in(dir.path())?;
         let files = ["mesh", "preview", "record"]
@@ -295,7 +290,7 @@ mod tests {
         fs::write(&files[0].0, "new mesh")?;
         fs::write(&files[1].0, "new preview")?;
         // Simulate a staged record disappearing after preflight.
-        assert!(publish_conditioned(stage.path(), &files).is_err());
+        assert!(publish_all(stage.path(), &files).is_err());
         assert_eq!(fs::read_to_string(&files[0].1)?, "old mesh");
         assert!(!files[1].1.exists());
         Ok(())
@@ -482,12 +477,28 @@ mod tests {
                 .collect::<io::Result<Vec<_>>>()
         };
         let previous = snapshot()?;
+        #[cfg(windows)]
+        {
+            fs::write(&source, "part = box(41, 25, 15)")?;
+            let original = preview.metadata()?.permissions();
+            let mut readonly = original.clone();
+            readonly.set_readonly(true);
+            fs::set_permissions(&preview, readonly)?;
+            let result = build(Some(&path), false);
+            fs::set_permissions(&preview, original)?;
+            assert!(result.unwrap_err().to_string().contains("cannot publish"));
+            assert_eq!(snapshot()?, previous);
+            assert_eq!(fs::read_dir(root.join("out"))?.count(), 3);
+        }
         fs::write(&source, "part = box(")?;
         assert!(build(Some(&path), false).is_err());
         assert_eq!(snapshot()?, previous);
         fs::write(&source, "a = box(1, 2, 3)\nb = box(4, 5, 6)\n")?;
         let err = build(Some(&path), false).unwrap_err();
-        assert!(err.to_string().contains("2 parts"), "{err}");
+        assert!(
+            err.to_string().starts_with("Sculta reported 2 parts"),
+            "{err}"
+        );
         assert_eq!(snapshot()?, previous);
         assert_eq!(fs::read_dir(root.join("out"))?.count(), 3);
         Ok(())
@@ -507,6 +518,7 @@ mod tests {
         p.outputs.mesh = "out/part.glb".into();
         p.verify.bbox_mm = None;
         p.verify.volume_mm3 = None;
+        p.verify.expected_components = None;
         p.verify.require_normals = Some(true);
         for (units, scale) in [("mm", 0.001), ("m", 1.)] {
             p.project.units = units.into();

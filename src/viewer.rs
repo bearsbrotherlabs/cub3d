@@ -2,7 +2,7 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{ensure, Context, Result};
@@ -144,6 +144,10 @@ fn discover(base: &Path, explicit: Option<&Path>) -> Result<(Vec<Part>, usize)> 
     }
     paths.sort();
     paths.dedup();
+    ensure!(
+        !paths.is_empty(),
+        "No cub3d.toml found in this directory, its projects or fixtures."
+    );
     let preferred = requested
         .as_ref()
         .unwrap_or(if local.is_file() { &local } else { &default });
@@ -182,7 +186,7 @@ fn discover(base: &Path, explicit: Option<&Path>) -> Result<(Vec<Part>, usize)> 
     }
     ensure!(
         !parts.is_empty(),
-        "No cub3d.toml found in this directory, its projects or fixtures."
+        "Found cub3d.toml files, but none were valid."
     );
     parts.sort_by(|a, b| a.id.cmp(&b.id));
     let index = parts.iter().position(|p| p.path == *preferred).unwrap_or(0);
@@ -485,13 +489,27 @@ fn post(viewer: &Viewer, path: &str, mut input: impl Read, length: u64) -> Resul
     }
 }
 
-fn serve(mut stream: TcpStream, viewer: &Viewer) -> Result<()> {
+fn serve(stream: TcpStream, viewer: &Viewer) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     // Keep buffered body bytes when the headers and upload arrive together.
     let mut input = BufReader::new(&stream);
-    let mut lines = Read::by_ref(&mut input).take(16384).lines();
-    let request = lines.next().context("empty request")??;
+    let Headers {
+        request,
+        length,
+        host,
+        origin,
+    } = match read_headers(&mut input) {
+        Ok(headers) => headers,
+        Err(err) => {
+            return respond(
+                stream,
+                "400 Bad Request",
+                "text/plain",
+                err.to_string().as_bytes(),
+            )
+        }
+    };
     let mut parts = request.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let path = parts
@@ -500,27 +518,6 @@ fn serve(mut stream: TcpStream, viewer: &Viewer) -> Result<()> {
         .split('?')
         .next()
         .unwrap_or_default();
-    let mut length = None;
-    let mut host = String::new();
-    let mut origin = None;
-    loop {
-        let line = lines.next().context("Incomplete headers")??;
-        if line.is_empty() {
-            break;
-        }
-        let (key, value) = line.split_once(':').context("Invalid header")?;
-        let value = value.trim();
-        match key.to_ascii_lowercase().as_str() {
-            "host" => host = value.to_ascii_lowercase(),
-            "origin" => origin = Some(value.to_ascii_lowercase()),
-            "content-length" => {
-                ensure!(length.is_none(), "Duplicate length");
-                length = Some(value.parse::<u64>()?);
-            }
-            "transfer-encoding" => anyhow::bail!("Unsupported transfer encoding"),
-            _ => {}
-        }
-    }
     let json = "application/json";
     let body;
     let (status, mime, bytes) = match (method, path) {
@@ -557,8 +554,65 @@ fn serve(mut stream: TcpStream, viewer: &Viewer) -> Result<()> {
         }
         _ => ("404 Not Found", "text/plain", b"Not Found".as_slice()),
     };
+    respond(stream, status, mime, bytes)
+}
+
+struct Headers {
+    request: String,
+    length: Option<u64>,
+    host: String,
+    origin: Option<String>,
+}
+
+fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
+    let mut lines = input.take(16384).lines();
+    let request = lines.next().context("empty request")??;
+    let mut length = None;
+    let mut host = String::new();
+    let mut origin = None;
+    loop {
+        let line = lines.next().context("Incomplete headers")??;
+        if line.is_empty() {
+            break;
+        }
+        let (key, value) = line.split_once(':').context("Invalid header")?;
+        let value = value.trim();
+        match key.to_ascii_lowercase().as_str() {
+            "host" => host = value.to_ascii_lowercase(),
+            "origin" => origin = Some(value.to_ascii_lowercase()),
+            "content-length" => {
+                ensure!(length.is_none(), "Duplicate length");
+                length = Some(value.parse::<u64>()?);
+            }
+            "transfer-encoding" => anyhow::bail!("Unsupported transfer encoding"),
+            _ => {}
+        }
+    }
+    Ok(Headers {
+        request,
+        length,
+        host,
+        origin,
+    })
+}
+
+fn respond(mut stream: TcpStream, status: &str, mime: &str, bytes: &[u8]) -> Result<()> {
     write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
     stream.write_all(bytes)?;
+    stream.flush()?;
+    if status == "400 Bad Request" {
+        // Send EOF before draining a rejected upload. Closing with unread data can reset TCP.
+        stream.shutdown(Shutdown::Write)?;
+        stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let mut buf = [0; 8192];
+        while Instant::now() < deadline {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
     Ok(())
 }
 
@@ -727,6 +781,20 @@ mod tests {
     }
 
     #[test]
+    fn discovery_distinguishes_missing_and_invalid_manifests() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let base = dir.path();
+        let error = || discover(base, None).err().unwrap().to_string();
+        assert!(error().contains("No cub3d.toml found"));
+        fs::create_dir(base.join("bad"))?;
+        fs::write(base.join("bad/cub3d.toml"), "garbage [[[")?;
+        assert!(error().contains("none were valid"));
+        manifest::init(&base.join("good"), false)?;
+        assert_eq!(discover(base, None)?.0.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn discovery_and_selection() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let base = dir.path();
@@ -830,6 +898,8 @@ mod tests {
         let path = dir.path().join("cub3d.toml");
         let mut p = ProjectManifest::load(&path)?;
         p.project.profile = "game".into();
+        p.verify.expected_components = None;
+        p.verify.volume_mm3 = None;
         p.outputs.mesh = "cube.glb".into();
         fs::write(path, toml::to_string(&p)?)?;
         let bytes = crate::glb::tests::cube();
@@ -844,6 +914,39 @@ mod tests {
             serde_json::json!([0., -1., 1.])
         );
         assert_eq!(send(&server, "/api/upload", b"glTF", 400)?["ok"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_requests_receive_complete_responses() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let server = start_server(dir.path(), None, 0, false)?;
+        let (head, body) = request(&server, "POST", "/api/select", &[0; 16385])?;
+        assert!(head.starts_with("HTTP/1.1 400"));
+        assert!(body.contains("Selection too large"));
+        for header in [
+            "No colon",
+            "Content-Length: -1",
+            "Content-Length: invalid",
+            "Content-Length: 0\r\nContent-Length: 0",
+            "Transfer-Encoding: chunked",
+            &format!("Long: {}", "x".repeat(16384)),
+        ] {
+            let mut client = TcpStream::connect(server.addr)?;
+            client.set_read_timeout(Some(Duration::from_secs(5)))?;
+            write!(
+                client,
+                "POST /api/select HTTP/1.1\r\nHost: {}\r\n{header}\r\n\r\n",
+                server.addr
+            )?;
+            let mut response = String::new();
+            client.read_to_string(&mut response)?;
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{response}"
+            );
+        }
         Ok(())
     }
 }

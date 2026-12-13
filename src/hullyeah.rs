@@ -13,11 +13,11 @@ pub const REPO: &str = "https://github.com/wrong-nebula/hullyeah";
 pub const REV: &str = "da43dee73d5c20b9f2c15b2b71158d02223973be";
 const VERSION: &str = "hullyeah 0.4.0";
 
-fn installation(required: bool) -> Result<(PathBuf, String)> {
+fn installation() -> Result<(PathBuf, String)> {
     let bin = std::path::absolute(manifest::find_hullyeah()?)?;
     let version = manifest::hullyeah_version(&bin)?;
     ensure!(
-        !required || version == VERSION,
+        version == VERSION,
         "expected {VERSION}, found '{version}' at {}",
         bin.display()
     );
@@ -25,7 +25,7 @@ fn installation(required: bool) -> Result<(PathBuf, String)> {
 }
 
 fn required_installation() -> Result<(PathBuf, String)> {
-    installation(true).with_context(|| format!(
+    installation().with_context(|| format!(
         "Requires {VERSION}. Set CUB3D_HULLYEAH_BIN or install with:\ncargo install --git {REPO} --rev {REV} --locked hullyeah-cli"
     ))
 }
@@ -33,11 +33,16 @@ fn required_installation() -> Result<(PathBuf, String)> {
 pub fn doctor(required: bool) -> Result<()> {
     let (bin, version) = if required {
         required_installation()?
-    } else if let Ok(found) = installation(false) {
-        found
+    } else if std::env::var_os("CUB3D_HULLYEAH_BIN").is_some() {
+        installation()?
     } else {
-        println!("Hullyeah is optional and only needed for [condition] stages.");
-        return Ok(());
+        match installation() {
+            Ok(found) => found,
+            Err(err) => {
+                println!("Optional Hullyeah unavailable: {err:#}");
+                return Ok(());
+            }
+        }
     };
     println!("{version} at {}", bin.display());
     println!("Binary SHA-256: {}", manifest::sha256(&bin)?);

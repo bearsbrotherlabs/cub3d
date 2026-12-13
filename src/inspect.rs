@@ -12,6 +12,16 @@ pub fn inspect(path: &Path, json: bool) -> Result<String> {
         "{} has no triangles",
         path.display()
     );
+    ensure!(
+        matches!(mesh.unit.as_str(), "meter" | "millimeter"),
+        "unsupported mesh unit '{}'",
+        mesh.unit
+    );
+    ensure!(
+        mesh.vertices.iter().flatten().all(|v| v.is_finite()),
+        "non-finite vertex coordinates in {}",
+        path.display()
+    );
     let stats = mesh_stats(&mesh);
     let format = crate::mesh::format(path)?;
     if json {

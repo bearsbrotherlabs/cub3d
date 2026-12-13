@@ -12,7 +12,11 @@ use crate::{
 };
 
 pub fn verify_project(path: &Path, json: bool) -> Result<()> {
-    let project = ProjectManifest::load(path)?;
+    let project = ProjectManifest::load(path).inspect_err(|err| {
+        if json {
+            println!("{}", json!({"status":"fail", "failures":[{"check":"manifest", "actual":format!("{err:#}")}]}));
+        }
+    })?;
     let root = path.parent().context("manifest has no parent")?;
     let mut report = match mesh::load(&root.join(&project.outputs.mesh)) {
         Ok((mesh, glb)) => verify_mesh(&project, &mesh, glb.as_ref()),
@@ -36,13 +40,13 @@ pub fn verify_project(path: &Path, json: bool) -> Result<()> {
         );
     }
     let encoded = serde_json::to_string_pretty(&report)?;
-    fs::create_dir_all(root.join("out"))?;
-    fs::write(root.join("out/verification.json"), &encoded)?;
     if json {
         println!("{encoded}");
     } else {
         println!("{report}");
     }
+    fs::create_dir_all(root.join("out"))?;
+    fs::write(root.join("out/verification.json"), &encoded)?;
     ensure!(report.status == "pass", "mesh verification failed");
     Ok(())
 }
@@ -57,19 +61,22 @@ pub fn check_provenance(
         return Ok(());
     }
     let record: BuildManifest = serde_json::from_slice(&fs::read(path)?)?;
+    let preview = project.outputs.preview.display();
     for (artifact, expected, check, suggestion) in [
         (&project.outputs.mesh, record.mesh_sha256, "provenance_mesh_hash",
-         "The exported mesh does not match out/build-manifest.json and may no longer match out/preview.png. Run cub3d build again."),
+         format!("The exported mesh does not match out/build-manifest.json and may no longer match {preview}. Run cub3d build again.")),
         (&project.outputs.preview, record.preview_sha256, "provenance_preview_hash",
-         "The preview (out/preview.png) does not match out/build-manifest.json and may show a different mesh. Run cub3d build again."),
+         format!("The preview ({preview}) does not match out/build-manifest.json and may show a different mesh. Run cub3d build again.")),
     ] {
         let Some(expected) = expected else { continue };
         let file = root.join(artifact);
-        if file.try_exists()? {
-            let actual = sha256(&file)?;
-            if actual != expected {
-                report.fail(check, expected, actual, Value::Null, suggestion);
-            }
+        if !file.try_exists()? {
+            report.fail(check, expected, "missing", Value::Null, suggestion);
+            continue;
+        }
+        let actual = sha256(&file)?;
+        if actual != expected {
+            report.fail(check, expected, actual, Value::Null, suggestion);
         }
     }
     Ok(())
@@ -102,7 +109,11 @@ pub fn verify_mesh(
             },
             mesh.unit.as_str(),
             Value::Null,
-            "Re-export the model with --unit mm.",
+            if game {
+                r#"Set units = "mm" or "m" in cub3d.toml to match the recipe, then run cub3d build."#
+            } else {
+                r#"Set units = "mm" in cub3d.toml, then run cub3d build."#
+            },
         );
     }
     if stats.triangles == 0 {
@@ -193,7 +204,11 @@ pub fn verify_mesh(
                     json!(bbox.target),
                     json!(size),
                     json!(bbox.tolerance),
-                    "Check the exported XYZ spans and source units.",
+                    if check == "bbox_m" {
+                        "Check the source units. Y-up GLB bounds map Z-up recipe spans [X, Y, Z] to [X, Z, Y] in meters."
+                    } else {
+                        "Check the exported XYZ spans and source units."
+                    },
                 );
             }
         }
@@ -230,10 +245,11 @@ pub fn verify_mesh(
         report.stats = Some(stats);
         return report;
     }
-    if stats.components != spec.expected_components {
+    let expected_components = spec.expected_components.unwrap_or(1);
+    if stats.components != expected_components {
         report.fail(
             "components",
-            spec.expected_components,
+            expected_components,
             stats.components,
             0,
             "Remove detached fragments or union parts with overlapping material.",
@@ -432,7 +448,7 @@ mod tests {
         let mut p = project();
         p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
         assert_eq!(failed(&p, &mesh, "components").components, 2);
-        p.verify.expected_components = 2;
+        p.verify.expected_components = Some(2);
         assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
     }
 
@@ -455,7 +471,7 @@ mod tests {
         let mut mesh = cube();
         add_box(&mut mesh, 4., 1., true);
         let mut p = project();
-        p.verify.expected_components = 2;
+        p.verify.expected_components = Some(2);
         p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
         let stats = failed(&p, &mesh, "shell_volumes_mm3");
         assert_eq!(stats.shell_volumes_mm3, [8., -1.]);
@@ -477,6 +493,24 @@ mod tests {
     }
 
     #[test]
+    fn scale_relative_geometry() {
+        for side in [1e-6, 1e-4, 1e6] {
+            let mut mesh = cube();
+            for x in mesh.vertices.iter_mut().flatten() {
+                *x *= side / 2.;
+            }
+            let stats = mesh_stats(&mesh);
+            assert_eq!(stats.degenerate_triangles, 0);
+            for x in stats.centroid_mm.unwrap() {
+                assert!((x / side - 0.5).abs() < 1e-12);
+            }
+            mesh.vertices.push([0.5 * side, side * 1e-15, 0.]);
+            mesh.triangles.push([0, 8, 1]);
+            assert_eq!(mesh_stats(&mesh).degenerate_triangles, 1);
+        }
+    }
+
+    #[test]
     fn degenerate_faces() {
         let mut mesh = cube();
         mesh.vertices.extend([[1., 0., 0.], [1., 1e-12, 0.]]);
@@ -485,6 +519,24 @@ mod tests {
             failed(&project(), &mesh, "degenerate_triangles").degenerate_triangles,
             3
         );
+    }
+
+    #[test]
+    fn unit_suggestions_match_profile() {
+        let mut mesh = cube();
+        mesh.unit = "centimeter".into();
+        let mut p = project();
+        for profile in ["mesh_basic", "game"] {
+            p.project.profile = profile.into();
+            let report = verify_mesh(&p, &mesh, None);
+            let failure = report.failures.iter().find(|f| f.check == "unit").unwrap();
+            let json = json!(failure);
+            let hint = json["suggestion"].as_str().unwrap();
+            assert!(hint.contains(r#"units = "mm""#));
+            assert_eq!(hint.contains(r#""m""#), profile == "game");
+            assert!(hint.contains("cub3d.toml") && hint.contains("cub3d build"));
+            assert!(!hint.contains("--unit"));
+        }
     }
 
     #[test]
@@ -557,6 +609,47 @@ mod tests {
     }
 
     #[test]
+    fn strict_game_welds_split_glb_seams() -> Result<()> {
+        let mut p = game();
+        p.verify.allow_open_edges = Some(false);
+        let mut g = crate::glb::parse(&crate::glb::tests::cube())?;
+        // Give each quad its own four vertices.
+        let original = std::mem::take(&mut g.mesh.vertices);
+        for quad in g.mesh.triangles.chunks_mut(2) {
+            let mut ids = std::collections::HashMap::new();
+            for index in quad.iter_mut().flatten() {
+                *index = *ids.entry(*index).or_insert_with(|| {
+                    g.mesh.vertices.push(original[*index]);
+                    g.mesh.vertices.len() - 1
+                });
+            }
+        }
+        let report = verify_mesh(&p, &g.mesh, Some(&g.info));
+        assert_eq!(report.failures[0].check, "max_vertices");
+        let stats = report.stats.unwrap();
+        assert_eq!(stats.vertices, 24);
+        assert_eq!(stats.components, 1);
+        assert_eq!(stats.open_edges, 0);
+        assert_eq!(stats.non_manifold_edges, 0);
+        assert_eq!(stats.inconsistent_winding_edges, 0);
+        assert_eq!(stats.total_genus, Some(0));
+        p.verify.max_vertices = Some(24);
+        p.verify.max_triangles = None;
+        assert_eq!(verify_mesh(&p, &g.mesh, Some(&g.info)).status, "pass");
+        g.mesh.triangles.push(g.mesh.triangles[0]);
+        assert_eq!(
+            verify_mesh(&p, &g.mesh, Some(&g.info)).failures[0].check,
+            "non_manifold_edges"
+        );
+        g.mesh.triangles.truncate(11);
+        assert_eq!(
+            verify_mesh(&p, &g.mesh, Some(&g.info)).failures[0].check,
+            "open_edges"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn game_open_edges_and_native_bounds() -> Result<()> {
         let mut p = game();
         p.validate()?;
@@ -616,5 +709,16 @@ mod tests {
         assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
         p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
         failed(&p, &mesh, "bbox_mm");
+        p.verify.bbox_m.as_mut().unwrap().target[1] = 0.003;
+        let report = verify_mesh(&p, &mesh, None);
+        let failure = report
+            .failures
+            .iter()
+            .find(|f| f.check == "bbox_m")
+            .unwrap();
+        assert!(json!(failure)["suggestion"]
+            .as_str()
+            .unwrap()
+            .contains("[X, Z, Y] in meters"));
     }
 }

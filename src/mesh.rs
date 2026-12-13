@@ -13,6 +13,7 @@ use zip::ZipArchive;
 
 #[derive(Debug, Default)]
 pub struct Mesh {
+    pub weld_seams: bool,
     pub unit: String,
     pub vertices: Vec<[f64; 3]>,
     pub triangles: Vec<[usize; 3]>,
@@ -77,17 +78,17 @@ fn attribute(tag: &BytesStart, key: &str) -> Result<String> {
     Ok(attr.unescape_value()?.into_owned())
 }
 
-fn check_transform(tag: &BytesStart) -> Result<()> {
+fn check_transform(tag: &BytesStart, name: &str) -> Result<()> {
     if let Some(attr) = tag.try_get_attribute("transform")? {
         let values = attr
             .unescape_value()?
             .split_whitespace()
             .map(str::parse::<f64>)
             .collect::<Result<Vec<_>, _>>()
-            .context("invalid item transform")?;
+            .with_context(|| format!("invalid {name} transform"))?;
         ensure!(
             values == [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.],
-            "unsupported non-identity item transform"
+            "unsupported non-identity {name} transform"
         );
     }
     Ok(())
@@ -117,10 +118,12 @@ fn parse(input: impl BufRead) -> Result<Mesh> {
                     ("model", "resources" | "build") | ("mesh", "vertices" | "triangles") => {}
                     ("resources", "object") => {
                         ensure!(object.is_none(), "multiple objects are unsupported");
+                        check_transform(&tag, name)?;
                         object = Some(attribute(&tag, "id")?);
                     }
                     ("object", "mesh") => {
                         ensure!(!saw_mesh, "multiple meshes are unsupported");
+                        check_transform(&tag, name)?;
                         saw_mesh = true;
                     }
                     ("vertices", "vertex") => {
@@ -142,7 +145,7 @@ fn parse(input: impl BufRead) -> Result<Mesh> {
                     }
                     ("build", "item") => {
                         ensure!(item.is_none(), "multiple build items are unsupported");
-                        check_transform(&tag)?;
+                        check_transform(&tag, name)?;
                         item = Some(attribute(&tag, "objectid")?);
                     }
                     (_, "components") => bail!("nested components are unsupported"),
@@ -218,6 +221,16 @@ mod tests {
             ),
             ("<mesh>", "<components/><mesh>", "components"),
             (
+                "<object ",
+                r#"<object transform="1 0 0 0 1 0 0 0 1 100 0 0" "#,
+                "non-identity object transform",
+            ),
+            (
+                "<mesh>",
+                r#"<mesh transform="1 0 0 0 1 0 0 0 1 100 0 0">"#,
+                "non-identity mesh transform",
+            ),
+            (
                 "<item ",
                 r#"<item transform="1 0 0 0 1 0 0 0 1 1 0 0" "#,
                 "non-identity",
@@ -230,5 +243,25 @@ mod tests {
             let err = parse(xml.as_bytes()).unwrap_err();
             assert!(err.to_string().contains(message), "{err}");
         }
+    }
+
+    #[test]
+    fn inspect_rejects_unknown_units_and_nonfinite_coordinates() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("triangle.3mf");
+        for xml in [
+            MODEL.replace("millimeter", "inch"),
+            MODEL.replace(r#"x="1""#, r#"x="NaN""#),
+        ] {
+            let mut zip = ZipWriter::new(File::create(&path)?);
+            zip.start_file("3D/triangle.model", SimpleFileOptions::default())?;
+            zip.write_all(xml.as_bytes())?;
+            zip.finish()?;
+            load_3mf(&path)?;
+            for json in [true, false] {
+                assert!(crate::inspect::inspect(&path, json).is_err());
+            }
+        }
+        Ok(())
     }
 }

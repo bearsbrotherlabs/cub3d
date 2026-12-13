@@ -37,7 +37,8 @@ pub fn write(path: &Path, out: &Path, size: u32, wireframe: bool) -> Result<()> 
     }
     let bytes = render(&mesh, size, wireframe)?;
     if let Some(parent) = out.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create output directory {}", parent.display()))?;
     }
     fs::write(out, bytes).with_context(|| format!("cannot write {}", out.display()))
 }
@@ -363,6 +364,7 @@ mod tests {
 
     fn cube() -> Mesh {
         Mesh {
+            weld_seams: false,
             unit: "millimeter".into(),
             vertices: (0..8)
                 .map(|i| [(i & 1) as f64, ((i >> 1) & 1) as f64, ((i >> 2) & 1) as f64])
@@ -468,6 +470,11 @@ mod tests {
         let out = dir.path().join("sheet.png");
         fs::write(&path, crate::glb::tests::cube())?;
         write(&path, &out, 512, false)?;
+        let err = write(&path, &out.join("blocked.png"), 256, false).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("cannot create output directory {}", out.display())
+        );
         let mut expected = cube();
         expected.unit = "meter".into();
         expected.rotate_y_up_to_z_up();

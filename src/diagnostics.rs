@@ -81,7 +81,7 @@ pub struct Failure {
     expected: Value,
     actual: Value,
     tolerance: Value,
-    suggestion: &'static str,
+    suggestion: String,
 }
 
 #[derive(Serialize)]
@@ -123,7 +123,7 @@ impl VerificationReport {
         expected: impl Into<Value>,
         actual: impl Into<Value>,
         tolerance: impl Into<Value>,
-        suggestion: &'static str,
+        suggestion: impl Into<String>,
     ) {
         self.status = "fail";
         self.failures.push(Failure {
@@ -131,7 +131,7 @@ impl VerificationReport {
             expected: expected.into(),
             actual: actual.into(),
             tolerance: tolerance.into(),
-            suggestion,
+            suggestion: suggestion.into(),
         });
     }
 }

@@ -2,6 +2,29 @@ use serde_json::{json, Value};
 use std::{fs, process::Command};
 
 #[test]
+fn doctor_requires_a_project_to_update_lock() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for args in [
+        vec!["--update-lock"],
+        vec!["--update-lock", "--manifest", "missing.toml"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cub3d"))
+            .current_dir(dir.path())
+            .arg("doctor")
+            .args(args)
+            .output()?;
+        assert!(!output.status.success());
+        let message = String::from_utf8(output.stderr)?;
+        assert!(
+            message.contains("cub3d init") && message.contains("--manifest"),
+            "{message}"
+        );
+        assert!(!dir.path().join("cub3d.lock").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn starter_with_real_sculta() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -90,5 +113,77 @@ fn starter_with_real_sculta() -> anyhow::Result<()> {
     let invalid = verify(false)?;
     assert_eq!(invalid["failures"][0]["check"], "3mf");
     assert_eq!(invalid["failures"][1]["check"], "provenance_mesh_hash");
+
+    fs::remove_file(root.join("out/part.3mf"))?;
+    fs::remove_file(root.join("out/preview.png"))?;
+    let preview = "previews/nested/custom.png";
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)?.replace("out/preview.png", preview),
+    )?;
+    let missing = verify(false)?;
+    for check in ["provenance_mesh_hash", "provenance_preview_hash"] {
+        assert!(missing["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["check"] == check
+                && f["actual"] == "missing"
+                && f["suggestion"].as_str().unwrap().contains(preview)));
+    }
+    Ok(())
+}
+
+#[test]
+fn json_errors_survive_missing_inputs_and_blocked_report_path() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cub3d"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+    };
+    let failure = |args: &[&str]| -> anyhow::Result<Value> {
+        let output = run(args)?;
+        assert!(!output.status.success());
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let error = failure(&["inspect", "--json", "missing.glb"])?;
+    assert_eq!(error["ok"], false);
+    assert!(error["error"].as_str().unwrap().contains("missing.glb"));
+    let report = failure(&["verify", "--json"])?;
+    assert_eq!(report["status"], "fail");
+    assert_eq!(report["failures"][0]["check"], "manifest");
+    assert!(run(&["init"])?.status.success());
+    fs::write(dir.path().join("out"), "blocked")?;
+    let report = failure(&["verify", "--json"])?;
+    assert_eq!(report["status"], "fail");
+    assert_eq!(report["failures"][0]["check"], "3mf");
+    Ok(())
+}
+
+#[test]
+fn doctor_rejects_invalid_optional_hullyeah_overrides() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let exe = env!("CARGO_BIN_EXE_cub3d");
+    for (path, message) in [
+        (dir.path().join("missing"), "not a file"),
+        (dir.path().to_owned(), "not a file"),
+        (exe.into(), "expected hullyeah 0.4.0"),
+    ] {
+        let output = Command::new(exe)
+            .current_dir(dir.path())
+            .arg("doctor")
+            .env("CUB3D_HULLYEAH_BIN", path)
+            .output()?;
+        let stderr = String::from_utf8(output.stderr)?;
+        if stderr.contains("sculta missing from PATH and no CUB3D_SCULTA_BIN set") {
+            return Ok(());
+        }
+        assert!(
+            !output.status.success() && stderr.contains(message),
+            "{stderr}"
+        );
+    }
     Ok(())
 }
