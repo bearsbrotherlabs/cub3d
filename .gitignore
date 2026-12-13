@@ -1,0 +1,6 @@
+/target/
+/.cub3d/
+/out/
+*.tmp
+.DS_Store
+Thumbs.db
