@@ -115,6 +115,10 @@ viewer.clearSection();
 const { ready, versionToken, view, section, stats, verification } = viewer.getState();
 ```
 
+## Recommended 3D stack
+
+For curated offline asset tools (optimization, CC0 textures/HDRIs, and when to use Blender) plus high-quality WebGL/WebGPU/Three.js references and libraries (volumetric clouds, 3D text, post-processing, physics), see [docs/stack.md](docs/stack.md).
+
 ## GitHub Actions
 
 [CI](.github/workflows/ci.yml) runs `cargo fmt --check` and `cargo test --bins` on Ubuntu and Windows for every push, pull request, weekly run and manual dispatch. Pushes and pull requests require no Sculta installation.

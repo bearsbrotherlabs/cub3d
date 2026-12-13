@@ -12,3 +12,4 @@ description: Build and verify Sculta recipes as mechanical 3MF parts or GLB game
 3. Run `cub3d build`. Use `--force` to bypass the content-addressed cache. On failure stop and fix the cause. Older outputs may remain.
 4. Run `cub3d verify --json`. Read `status`, `stats` and `failures` even on nonzero exit. The report is saved to `out/verification.json`.
 5. Review the actual export with `cub3d inspect out/part.3mf --json` and `cub3d sheet out/part.3mf --out out/sheet.png --wireframe`. Substitute the configured GLB path for games. Use `cub3d view` and **Cut** to inspect walls and holes. Rebuild and verify after edits until status is `pass` and the geometry matches the design.
+6. For curated external 3D asset tools, CC0 texture/HDRI sources, and high-quality WebGL/WebGPU/Three.js references (clouds, 3D text, physics, post-processing), check `docs/stack.md` before searching from scratch.
