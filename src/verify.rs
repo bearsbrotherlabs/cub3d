@@ -1,3 +1,5 @@
+use crate::mesh;
+use anyhow::{ensure, Context, Result};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -13,6 +15,42 @@ use crate::{
 };
 
 type Point = [f64; 3];
+
+pub fn verify_project(path: &Path, json: bool) -> Result<()> {
+    let project = ProjectManifest::load(path)?;
+    let root = path.parent().context("manifest has no parent")?;
+    let mut report = match mesh::load_3mf(&root.join(&project.outputs.mesh)) {
+        Ok(mesh) => verify_mesh(&project, &mesh),
+        Err(err) => {
+            let mut report = VerificationReport::new(&project);
+            report.fail("3mf", "single indexed mesh with explicit units", format!("{err:#}"), serde_json::Value::Null,
+                "Run cub3d build to export one mesh with transforms applied and valid vertex indices.");
+            report
+        }
+    };
+    if root.join(&project.outputs.preview).is_file() {
+        report.preview = Some(project.outputs.preview.clone());
+    }
+    if let Err(err) = check_provenance(root, &project, &mut report) {
+        report.fail(
+            "provenance",
+            "readable build record and artifacts",
+            format!("{err:#}"),
+            serde_json::Value::Null,
+            "Run cub3d build to refresh the build manifest and artifacts.",
+        );
+    }
+    let encoded = serde_json::to_string_pretty(&report)?;
+    fs::create_dir_all(root.join("out"))?;
+    fs::write(root.join("out/verification.json"), &encoded)?;
+    if json {
+        println!("{encoded}");
+    } else {
+        println!("{report}");
+    }
+    ensure!(report.status == "pass", "mesh verification failed");
+    Ok(())
+}
 
 pub fn check_provenance(
     root: &Path,

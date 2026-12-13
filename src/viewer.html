@@ -9,7 +9,7 @@
 <style>
 :root { --accent:#6de5d3; --muted:#9daabd; --line:#ffffff1a; --edge:22px; --bottom:108px }
 * { box-sizing:border-box }
-[hidden], [data-hud="none"] .hud, [data-hud="minimal"] .hud:not(#status) { display:none !important }
+[hidden], [data-hud="none"] .hud, [data-hud="minimal"] .hud:not(#bar) { display:none !important }
 body { margin:0; overflow:hidden; color:#ecf2fa; background:#0b0e14; font:14px/1.45 "Segoe UI",system-ui,sans-serif }
 canvas { display:block; width:100vw; height:100dvh; touch-action:none; cursor:grab }
 canvas:active { cursor:grabbing }
@@ -18,9 +18,25 @@ button:focus-visible, summary:focus-visible, input:focus-visible { outline:2px s
 svg { display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round }
 .glass { position:fixed; background:linear-gradient(125deg,#202734ed,#161c26ed); backdrop-filter:blur(18px);
   border:1px solid #ffffff1c; box-shadow:0 12px 32px #0004,inset 0 1px #ffffff06; border-radius:16px }
-#status { top:var(--edge); left:var(--edge); max-width:calc(100vw - 2 * var(--edge)); padding:9px 13px;
+#bar { top:var(--edge); left:var(--edge); max-width:calc(100vw - 2 * var(--edge)); padding:9px 13px;
   display:flex; align-items:center; gap:11px; height:46px; border-radius:24px; white-space:nowrap }
-#status:hover { border-color:#ffffff42 }
+#bar:hover { border-color:#ffffff42 }
+#status { display:flex; align-items:center; min-width:0; gap:9px; padding:0 }
+#picker, #rebuild, #back { font:600 13px "Segoe UI",system-ui,sans-serif; color:#dfe9f6; cursor:pointer;
+  border:1px solid var(--line); border-radius:16px; padding:5px 10px; background:#ffffff08; min-width:0 }
+#picker { max-width:min(36vw,220px); text-overflow:ellipsis; background:#161d28 }
+#rebuild, #back { flex:none; color:var(--accent); display:flex; gap:6px; align-items:center }
+#bar :is(button,select):hover { color:white }
+#bar :disabled { opacity:.6; cursor:progress }
+#rebuild:disabled svg { animation:spin 1.2s linear infinite }
+@keyframes spin { to { transform:rotate(360deg) } }
+#dropzone { position:fixed; inset:12px; display:grid; place-items:center; pointer-events:none;
+  border:2px dashed #6de5d38c; border-radius:24px; background:#0b101bd9; color:var(--accent); font-size:clamp(16px,3vw,24px) }
+#notice { top:calc(var(--edge) + 56px); left:var(--edge); max-width:min(410px,90vw); padding:12px 16px;
+  color:#ffb3ad; overflow-wrap:anywhere; max-height:30vh; overflow:auto; font-size:13px }
+#drawer:not([hidden]) ~ #notice { display:none }
+@media(max-width:800px) { #size { display:none } }
+@media(max-width:400px) { #rebuild svg, #live { display:none } }
 #name { font-size:14px; font-weight:600; text-overflow:ellipsis; overflow:hidden; min-width:0 }
 #live { flex:none; width:6px; height:6px; background:var(--accent); box-shadow:0 0 8px #6de5d373; border-radius:50%; animation:watch 3s ease-in-out infinite }
 #live.off { animation:none; background:#ffad68; box-shadow:none }
@@ -68,7 +84,7 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   .group + .group { border:0; padding:0; margin:0 }
   .group button { width:clamp(32px,11vw,46px); height:48px; font-size:10px; gap:2px }
   #axes { top:64px; width:76px }
-  #status { gap:7px; padding:8px 10px }
+  #bar { gap:7px; padding:8px 10px }
   #size { font-size:11px; padding-left:7px }
 }
 @media(prefers-reduced-motion:reduce) { #live { animation:none } }
@@ -76,11 +92,18 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
 </head>
 <body>
 <canvas id="viewport" aria-label="3D mesh. Drag to orbit, Shift-drag to pan, scroll to zoom, double-click to fit."></canvas>
-<button class="hud glass" id="status" aria-controls="drawer" aria-expanded="false" title="Verification and build details">
-  <span id="live" title="Watching outputs"></span>
-  <span id="name">Cub3D</span><span id="badge">PENDING</span><span id="size" hidden></span>
-  <svg id="chevron" width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
-</button>
+<div class="hud glass" id="bar">
+  <select id="picker" aria-label="Part Picker" title="Switch part" hidden></select>
+  <button id="status" aria-controls="drawer" aria-expanded="false" title="Verification and build details">
+    <span id="live" title="Watching outputs"></span>
+    <span id="name">Cub3D</span><span id="badge">PENDING</span><span id="size" hidden></span>
+    <svg id="chevron" width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+  </button>
+  <button id="rebuild" title="Build and verify this part" hidden>
+    <svg width="14" height="14" viewBox="0 0 16 16"><path d="M14 7a6 6 0 1 0-1 4M14 2v5H9"/></svg>Rebuild
+  </button>
+  <button id="back" hidden>Back to project</button>
+</div>
 <aside class="hud glass" id="drawer" hidden aria-label="Inspector">
   <h2>Inspector</h2><p id="profile"></p>
   <div id="report"></div>
@@ -88,7 +111,8 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
 </aside>
 <svg class="hud" id="axes" width="98" height="98" viewBox="-49 -49 98 98" aria-label="XYZ axes"></svg>
 <div class="hud" id="updated" role="status"></div>
-<div class="glass" id="message" hidden role="status">
+<button class="hud glass" id="notice" hidden title="Dismiss" role="alert"></button>
+<div class="hud glass" id="message" hidden role="status">
   <svg width="38" height="38" viewBox="0 0 32 32"><path d="m16 2 13 7.5v13L16 30 3 22.5v-13zM3 9.5 16 17l13-7.5M16 17v13" /></svg>
   <h2 id="heading"></h2><p id="reason"></p>
 </div>
@@ -100,6 +124,7 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   <div class="group" id="views"></div>
   <div class="group" id="tools"></div>
 </nav>
+<div class="hud" id="dropzone" hidden>Drop a .3mf file to inspect</div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -542,7 +567,24 @@ function inspector(data) {
   const {project_name,profile,units,verification:v,build_manifest:build,mesh,verification_stale:stale} = data;
   document.title = project_name+' · Cub3D';
   $('name').textContent = project_name;
-  const status = stale ? 'pending' : v?.status==='fail' ? 'fail' : mesh && v?.status==='pass' ? 'pass' : 'pending';
+  const picker = $('picker');
+  const parts = data.projects ?? [];
+  picker.hidden = parts.length < 2;
+  $('name').hidden = !picker.hidden;
+  picker.replaceChildren(...parts.map(p => {
+    const label = parts.some(other => other.id!==p.id && other.name===p.name) ? p.name+' · '+p.id : p.name;
+    const option = new Option(label,p.id);
+    option.title = p.manifest;
+    return option;
+  }));
+  picker.value = data.active_project;
+  $('live').hidden = $('rebuild').hidden = Boolean(data.upload);
+  $('back').hidden = !data.upload;
+  $('provenance').hidden = Boolean(data.upload);
+  let status = 'pending';
+  if (data.upload) status = 'local';
+  else if (data.build_error || (!stale && v?.status==='fail')) status = 'fail';
+  else if (!stale && mesh && v?.status==='pass') status = 'pass';
   $('badge').textContent = status.toUpperCase();
   $('badge').className = status;
   $('size').hidden = !mesh;
@@ -550,11 +592,9 @@ function inspector(data) {
   $('profile').textContent = profile+' · '+units+(mesh ? ' · '+mesh.vertices.length+' vertices · '+mesh.triangles.length+' triangles' : '');
   const report = $('report');
   report.replaceChildren();
-  if (!v || stale) {
-    const p = element(report,'p',stale ? 'Previous report shown below. Run ' : 'Run ');
-    element(p,'code','cub3d verify');
-    p.append(' to check this build.');
-  }
+  if (data.build_error) element(report,'p',data.build_error).className = 'failure';
+  if (data.upload) element(report,'p','Local inspection only. Project updates are paused.');
+  else if (!v || stale) element(report,'p',(stale ? 'Previous report shown below. ' : '')+'Choose Rebuild to build and verify the part.');
   if (Array.isArray(v?.failures)) {
     for (const f of v.failures) {
       const card = element(report,'section');
@@ -590,18 +630,27 @@ function message(title,detail) {
   $('reason').textContent = detail;
   $('message').hidden = false;
 }
+let noticeTimer;
+function notice(text) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+  if (text) noticeTimer = setTimeout(()=>$('notice').hidden=true,8000);
+}
+$('notice').onclick = ()=>notice('');
 function applyState(next) {
   const updated = Boolean(state);
+  if (next.upload || state?.upload || next.active_project!==state?.active_project) frame = null;
   geometry = next.mesh ? prepare(next.mesh) : null;
+  notice(geometry && next.build_error ? next.build_error : '');
   if (geometry) {
     renderer.upload(geometry);
     $('message').hidden = true;
   } else {
     const missing = next.mesh_error?.startsWith('cannot open');
-    message(missing ? 'Waiting for a mesh' : 'Unable to read mesh',missing ? '' : next.mesh_error+' ');
-    $('reason').append('Run ');
-    element($('reason'),'code','cub3d build');
-    $('reason').append(' to load the part here automatically.');
+    const reason = next.build_error || (missing ? '' : next.mesh_error);
+    message(next.build_error ? 'Build failed' : missing ? 'Waiting for a mesh' : 'Unable to read mesh',
+      [reason,'Choose Rebuild to build the part or drop a .3mf file here.'].filter(Boolean).join(' '));
   }
   inspector(next);
   if (geometry && !frame) fit();
@@ -614,27 +663,74 @@ function applyState(next) {
     $('updated').animate([{opacity:0},{opacity:1,offset:.18},{opacity:1,offset:.65},{opacity:0}],1450);
   }
 }
-async function request(path) {
-  const response = await fetch('/api/'+path,{cache:'no-store'});
-  if (!response.ok) throw new Error('HTTP '+response.status);
-  return response.json();
+async function request(path,init={}) {
+  const response = await fetch('/api/'+path,{cache:'no-store',...init});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'HTTP '+response.status);
+  return data;
 }
-let busy = false;
-async function refresh() {
-  if (busy) return;
+let busy = false, polling = false, generation = 0;
+async function action(load) {
+  if (busy) return notice('Please wait for the current operation to finish.');
+  generation++;
   busy = true;
+  $('picker').disabled = $('back').disabled = $('rebuild').disabled = true;
+  try {
+    applyState(await load());
+    $('live').classList.remove('off');
+  } catch (error) {
+    $('picker').value = state?.active_project;
+    showDrawer(false);
+    notice(error.message);
+  } finally {
+    busy = false;
+    $('picker').disabled = $('back').disabled = $('rebuild').disabled = false;
+  }
+}
+$('picker').onchange = e => action(()=>request('select',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:e.target.value})
+}));
+$('rebuild').onclick = ()=>action(async()=>(await request('rebuild',{method:'POST'})).state);
+$('back').onclick = ()=>action(()=>request('state'));
+window.ondragover = e => {
+  e.preventDefault();
+  if (e.dataTransfer.types.includes('Files')) {
+    e.dataTransfer.dropEffect = 'copy';
+    $('dropzone').hidden = false;
+  }
+};
+window.ondragleave = e => { if (!e.relatedTarget) $('dropzone').hidden = true; };
+window.ondrop = e => {
+  e.preventDefault();
+  $('dropzone').hidden = true;
+  const file = e.dataTransfer.files[0];
+  showDrawer(false);
+  if (!file?.name.toLowerCase().endsWith('.3mf') || file.size>32*1024*1024)
+    return notice('Choose a .3mf file up to 32 MB.');
+  action(async()=>{
+    const {mesh} = await request('upload-3mf',{method:'POST',body:file});
+    return {mesh,upload:true,project_name:file.name,profile:'Local file',units:displayUnit(mesh)};
+  });
+};
+async function refresh() {
+  if (busy || polling || state?.upload) return;
+  polling = true;
+  const started = generation;
   try {
     if (!state || (await request('version')).version_token!==state.version_token) {
-      applyState(await request('state'));
+      const next = await request('state');
+      if (started!==generation) return;
+      applyState(next);
     }
     $('live').classList.remove('off');
     $('live').title = 'Watching outputs';
   } catch (error) {
+    if (started!==generation) return;
     $('live').classList.add('off');
     $('live').title = 'Retrying · '+error.message;
     if (!state) message('Waiting for the viewer',error.message+' · Retrying automatically.');
   } finally {
-    busy = false;
+    polling = false;
   }
 }
 try {

@@ -18,7 +18,7 @@ pub struct Mesh {
     pub triangles: Vec<[usize; 3]>,
 }
 
-pub fn read_3mf(path: &Path) -> Result<Mesh> {
+pub fn load_3mf(path: &Path) -> Result<Mesh> {
     let mut archive = ZipArchive::new(
         File::open(path).with_context(|| format!("cannot open {}", path.display()))?,
     )?;
@@ -164,7 +164,7 @@ mod tests {
         let xml = MODEL.replace("<item ", r#"<item transform="1 0 0 0 1 0 0 0 1 0 0 0" "#);
         zip.write_all(xml.as_bytes())?;
         zip.finish()?;
-        let mesh = read_3mf(&path)?;
+        let mesh = load_3mf(&path)?;
         assert_eq!(mesh.unit, "millimeter");
         assert_eq!(mesh.vertices[2], [0., 1., 0.]);
         assert_eq!(mesh.triangles, [[0, 1, 2]]);

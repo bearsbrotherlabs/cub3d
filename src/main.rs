@@ -5,13 +5,9 @@ mod sculta;
 mod verify;
 mod viewer;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-use anyhow::{ensure, Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(version, about = "Build and verify declarative mechanical parts")]
@@ -53,8 +49,11 @@ enum Command {
     },
     /// Inspect the exported mesh in a live, offline browser viewer.
     View {
-        #[arg(long, value_name = "path", default_value = "cub3d.toml")]
-        manifest: PathBuf,
+        #[arg(long, value_name = "path")]
+        manifest: Option<PathBuf>,
+        /// Skip building missing meshes on startup and part selection.
+        #[arg(long)]
+        no_autobuild: bool,
         /// Loopback port (defaults to 7331 if available, 0 picks a free port).
         #[arg(long)]
         port: Option<u16>,
@@ -83,47 +82,12 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Verify { manifest, json } => verify_project(&manifest, json),
+        Command::Verify { manifest, json } => verify::verify_project(&manifest, json),
         Command::View {
             manifest,
             port,
             no_open,
-        } => viewer::run(&manifest, port, no_open),
+            no_autobuild,
+        } => viewer::run(manifest.as_deref(), port, no_open, !no_autobuild),
     }
-}
-
-fn verify_project(path: &Path, json: bool) -> Result<()> {
-    let project = manifest::ProjectManifest::load(path)?;
-    let root = path.parent().context("manifest has no parent")?;
-    let mut report = match mesh::read_3mf(&root.join(&project.outputs.mesh)) {
-        Ok(mesh) => verify::verify_mesh(&project, &mesh),
-        Err(err) => {
-            let mut report = diagnostics::VerificationReport::new(&project);
-            report.fail("3mf", "single indexed mesh with explicit units", format!("{err:#}"), serde_json::Value::Null,
-                "Run cub3d build to export one mesh with transforms applied and valid vertex indices.");
-            report
-        }
-    };
-    if root.join(&project.outputs.preview).is_file() {
-        report.preview = Some(project.outputs.preview.clone());
-    }
-    if let Err(err) = verify::check_provenance(root, &project, &mut report) {
-        report.fail(
-            "provenance",
-            "readable build record and artifacts",
-            format!("{err:#}"),
-            serde_json::Value::Null,
-            "Run cub3d build to refresh the build manifest and artifacts.",
-        );
-    }
-    let encoded = serde_json::to_string_pretty(&report)?;
-    fs::create_dir_all(root.join("out"))?;
-    fs::write(root.join("out/verification.json"), &encoded)?;
-    if json {
-        println!("{encoded}");
-    } else {
-        println!("{report}");
-    }
-    ensure!(report.status == "pass", "mesh verification failed");
-    Ok(())
 }

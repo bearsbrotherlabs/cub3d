@@ -1,6 +1,6 @@
 /target/
 /.cub3d/
-/out/
+out/
 *.tmp
 .DS_Store
 Thumbs.db

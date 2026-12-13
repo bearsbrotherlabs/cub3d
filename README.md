@@ -1,5 +1,9 @@
 # Cub3D
 
+**Quick Launch (Windows): double-click [`Launch-Cub3D.bat`](Launch-Cub3D.bat)**
+
+Keep the launcher window open while you explore. It uses the installed Cub3D first, then a local release or debug build, then Cargo. You need a current Cub3D executable or a working Rust setup. Sculta is needed to build parts. You can inspect existing meshes and drop files without it.
+
 **v0.1 Experimental**
 
 Cub3D turns a declarative Sculta recipe into a 3MF mechanical part and checks the exported mesh against dimensions and tolerances in `cub3d.toml`. The Rust CLI runs a pinned Sculta executable as a subprocess. That keeps geometry generation upstream, avoids maintaining a fork, and lets Cub3D verify the exported file independently.
@@ -22,7 +26,7 @@ cub3d verify --json
 cub3d view
 ```
 
-Leave the viewer running. Edit `src/part.pipe` and the targets in `cub3d.toml`, then repeat the build and verification commands in a second terminal. See [fixtures](fixtures/) for a bracket with a through-hole and a hollow tube.
+Leave the viewer running. Edit `src/part.pipe` and the targets in `cub3d.toml`, then click **Rebuild**. See [fixtures](fixtures/) for a bracket with a through-hole and a hollow tube.
 
 ## Commands
 
@@ -38,9 +42,14 @@ The `mesh_basic` profile checks millimeter units, triangle validity, edge closur
 
 ## Live viewer
 
-`cub3d view [--manifest <path>] [--port <port>] [--no-open]` serves only on `127.0.0.1`. It prints the URL and opens your browser unless you pass `--no-open`. The default port is 7331 with automatic fallback if occupied. Use `--port 0` for a free port or specify a fixed port to require it. Stop the server with Ctrl+C.
+`cub3d view [--manifest <path>] [--port <port>] [--no-open] [--no-autobuild]` serves only on `127.0.0.1`. It prints the URL and opens your browser unless you pass `--no-open`. The default port is 7331 with automatic fallback if occupied. Use `--port 0` for a free port or specify a fixed port to require it. Stop the server with Ctrl+C.
 
-You can start before the first build. Every 750 ms the page checks `/api/version` for changes to the configured mesh, verification report and build record. It fetches `/api/state` on startup and after changes, keeping the current camera. A missing report or one older than the mesh or build record shows **PENDING**. Run `cub3d verify` to refresh it.
+The viewer opens `./cub3d.toml` when present. Otherwise it prefers `fixtures/bracket-hole/cub3d.toml`, then the first project alphabetically. The **Part Picker** lists projects in immediate subdirectories and under `fixtures/*/`. Use `--manifest` to choose the starting project. Opening or selecting a project builds and verifies its configured mesh if missing. Use `--no-autobuild` to skip this step.
+
+- **Rebuild** runs Sculta and verification while preserving the camera. Click the status badge to inspect failures.
+- Drop a single-mesh `.3mf` file up to 32 MB onto the viewport to inspect it locally. Cub3D parses a temporary copy and leaves project outputs untouched. Click **Back to project** to resume live updates.
+
+Every 750 ms the page checks `/api/version` for changes to the configured mesh, verification report and build record. It fetches `/api/state` on startup and after changes, keeping the current camera. A missing report or one older than the mesh or build record shows **PENDING**. Click **Rebuild** to refresh it.
 
 - Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Double-click or choose **Fit** to recenter. Front looks along +Y with +Z up.
 - Click the project pill for verification measurements, failures and build provenance. Toggle **Wire**, **BBox** and **Grid** for reference geometry.

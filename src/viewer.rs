@@ -7,14 +7,14 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -25,14 +25,20 @@ use crate::{
 const HTML: &str = include_str!("viewer.html");
 const DEFAULT_PORT: u16 = 7331;
 
-pub fn run(path: &Path, port: Option<u16>, no_open: bool) -> Result<()> {
-    let mut server = start_server(path, port.unwrap_or(DEFAULT_PORT)).or_else(|err| {
+pub fn run(path: Option<&Path>, port: Option<u16>, no_open: bool, autobuild: bool) -> Result<()> {
+    let mut server = start_server(
+        Path::new("."),
+        path,
+        port.unwrap_or(DEFAULT_PORT),
+        autobuild,
+    )
+    .or_else(|err| {
         if port.is_none()
             && err
                 .downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
         {
-            start_server(path, 0)
+            start_server(Path::new("."), path, 0, autobuild)
         } else {
             Err(err)
         }
@@ -86,17 +92,175 @@ impl Drop for ViewerServer {
     }
 }
 
-pub fn start_server(manifest_path: &Path, port: u16) -> Result<ViewerServer> {
-    let manifest = ProjectManifest::load(manifest_path)?;
-    let root = manifest_path.parent().context("manifest has no parent")?;
-    let files = Arc::new(Files {
-        project: manifest.project,
-        mesh: root.join(manifest.outputs.mesh),
-        report: root.join("out/verification.json"),
-        build: root.join("out/build-manifest.json"),
-    });
+#[derive(Serialize)]
+struct Part {
+    id: String,
+    name: String,
+    manifest: String,
+    #[serde(skip)]
+    path: PathBuf,
+}
+
+fn discover(base: &Path, explicit: Option<&Path>) -> Result<(Vec<Part>, usize)> {
+    let mut base = base.canonicalize()?;
+    let requested = explicit
+        .map(|p| {
+            base.join(p)
+                .canonicalize()
+                .with_context(|| format!("cannot locate {}", p.display()))
+        })
+        .transpose()?;
+    if let Some(path) = &requested {
+        // A manifest inside a checkout can also be launched from another directory.
+        if let Some(repo) = path
+            .ancestors()
+            .skip(1)
+            .find(|p| p.join(".git").exists() && p.join("fixtures").is_dir())
+        {
+            base = repo.to_owned();
+        }
+    }
+    let local = base.join("cub3d.toml");
+    let default = base.join("fixtures/bracket-hole/cub3d.toml");
+    let mut paths = Vec::new();
+    if requested.as_ref().is_none_or(|p| p.starts_with(&base)) {
+        if local.is_file() {
+            paths.push(local.clone());
+        }
+        for dir in [&base, &base.join("fixtures")] {
+            if !dir.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(dir)?.flatten() {
+                let path = entry.path().join("cub3d.toml");
+                if path.is_file() {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    if let Some(path) = &requested {
+        paths.push(path.clone());
+    }
+    paths.sort();
+    paths.dedup();
+    let preferred = requested
+        .as_ref()
+        .unwrap_or(if local.is_file() { &local } else { &default });
+    let mut parts: Vec<Part> = Vec::new();
+    for path in paths {
+        let project = match ProjectManifest::load(&path) {
+            Ok(m) => m.project,
+            Err(e) if path != *preferred => {
+                eprintln!("Skipping {}: {e:#}", path.display());
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let folder = path
+            .parent()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy();
+        let mut id = folder.to_string();
+        let mut n = 2;
+        while parts.iter().any(|part| part.id == id) {
+            id = format!("{folder}-{n}");
+            n += 1;
+        }
+        let manifest = path
+            .strip_prefix(&base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        parts.push(Part {
+            id,
+            name: project.name,
+            manifest,
+            path,
+        });
+    }
+    ensure!(
+        !parts.is_empty(),
+        "No cub3d.toml found in this directory, its projects or fixtures."
+    );
+    parts.sort_by(|a, b| a.id.cmp(&b.id));
+    let index = parts.iter().position(|p| p.path == *preferred).unwrap_or(0);
+    Ok((parts, index))
+}
+
+struct Viewer {
+    parts: Vec<Part>,
+    autobuild: bool,
+    // Serialize writers without blocking lightweight version requests during Sculta runs.
+    changes: Mutex<()>,
+    active: Mutex<Arc<Files>>,
+}
+
+impl Viewer {
+    fn current(&self) -> Arc<Files> {
+        self.active.lock().unwrap().clone()
+    }
+
+    fn change(&self, selection: Option<&str>) -> Result<Vec<u8>> {
+        let _guard = self.changes.lock().unwrap();
+        let current = self.current();
+        let id = selection.unwrap_or(&current.id);
+        let part = self
+            .parts
+            .iter()
+            .find(|p| p.id == id)
+            .context("Unknown project")?;
+        let files = match Files::open(part, self.autobuild, selection.is_none()) {
+            Ok(files) => Arc::new(files),
+            Err(err) if selection.is_none() => {
+                let mut state = current.state(&self.parts);
+                let error = format!("{err:#}");
+                state.build_error = Some(&error);
+                return rebuild_response(&state);
+            }
+            Err(err) => return Err(err),
+        };
+        *self.active.lock().unwrap() = files.clone();
+        let state = files.state(&self.parts);
+        if selection.is_some() {
+            return Ok(serde_json::to_vec(&state)?);
+        }
+        rebuild_response(&state)
+    }
+}
+
+fn rebuild_response(state: &State<'_>) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct Rebuild<'a> {
+        ok: bool,
+        error: Option<&'a str>,
+        state: &'a State<'a>,
+    }
+    let error = state.build_error.or(state.mesh_error.as_deref());
+    Ok(serde_json::to_vec(&Rebuild {
+        ok: error.is_none(),
+        error,
+        state,
+    })?)
+}
+
+fn start_server(
+    base: &Path,
+    path: Option<&Path>,
+    port: u16,
+    autobuild: bool,
+) -> Result<ViewerServer> {
+    let (parts, index) = discover(base, path)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .with_context(|| format!("cannot bind viewer to 127.0.0.1:{port}"))?;
+    let active = Files::open(&parts[index], autobuild, false)?;
+    let viewer = Arc::new(Viewer {
+        parts,
+        autobuild,
+        changes: Mutex::new(()),
+        active: Mutex::new(Arc::new(active)),
+    });
     let addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
@@ -110,9 +274,9 @@ pub fn start_server(manifest_path: &Path, port: u16) -> Result<ViewerServer> {
             let stream = stream?;
             clients.retain(|client| !client.is_finished());
             if clients.len() < 8 {
-                let files = files.clone();
+                let viewer = viewer.clone();
                 clients.push(thread::spawn(move || {
-                    let _ = serve(stream, &files);
+                    let _ = serve(stream, &viewer);
                 }));
             }
         }
@@ -129,6 +293,8 @@ pub fn start_server(manifest_path: &Path, port: u16) -> Result<ViewerServer> {
 }
 
 struct Files {
+    id: String,
+    failure: Option<(String, String)>,
     project: Project,
     mesh: PathBuf,
     report: PathBuf,
@@ -137,6 +303,9 @@ struct Files {
 
 #[derive(Serialize)]
 struct State<'a> {
+    projects: &'a [Part],
+    active_project: &'a str,
+    build_error: Option<&'a str>,
     version_token: String,
     project_name: &'a str,
     profile: &'a str,
@@ -149,9 +318,45 @@ struct State<'a> {
 }
 
 impl Files {
+    fn open(part: &Part, autobuild: bool, force: bool) -> Result<Self> {
+        let root = part.path.parent().context("manifest has no parent")?;
+        let manifest = ProjectManifest::load(&part.path)?;
+        let mut files = Self {
+            id: part.id.clone(),
+            project: manifest.project,
+            mesh: root.join(manifest.outputs.mesh),
+            report: root.join("out/verification.json"),
+            build: root.join("out/build-manifest.json"),
+            failure: None,
+        };
+        if force || (autobuild && !files.mesh.is_file()) {
+            if let Err(err) = crate::sculta::build(Some(&part.path))
+                .and_then(|_| crate::verify::verify_project(&part.path, false))
+            {
+                files.failure = Some((files.artifacts(), format!("{err:#}")));
+            }
+        }
+        Ok(files)
+    }
+    fn version(&self) -> (String, Option<&str>) {
+        let mut token = self.artifacts();
+        let error = self
+            .failure
+            .as_ref()
+            .filter(|(v, _)| v == &token)
+            .map(|(_, e)| e.as_str());
+        if let Some(e) = error {
+            let mut hash = DefaultHasher::new();
+            e.hash(&mut hash);
+            token.push_str(&format!("-{:x}", hash.finish()));
+        }
+        (token, error)
+    }
+
     // Only stat the artifacts on the polling path, even for very large meshes.
-    fn version(&self) -> String {
+    fn artifacts(&self) -> String {
         let mut hash = DefaultHasher::new();
+        self.id.hash(&mut hash);
         for path in [&self.mesh, &self.report, &self.build] {
             fs::metadata(path)
                 .ok()
@@ -161,9 +366,9 @@ impl Files {
         format!("{:016x}", hash.finish())
     }
 
-    fn state(&self) -> State<'_> {
+    fn state<'a>(&'a self, projects: &'a [Part]) -> State<'a> {
         // Sample first so a concurrent publication always triggers another refresh.
-        let version_token = self.version();
+        let (version_token, build_error) = self.version();
         let (mesh, mesh_error) = match Geometry::load(&self.mesh) {
             Ok(data) => (Some(data), None),
             Err(err) => (None, Some(format!("{err:#}"))),
@@ -177,6 +382,9 @@ impl Files {
         });
         State {
             version_token,
+            projects,
+            active_project: &self.id,
+            build_error,
             project_name: &self.project.name,
             profile: &self.project.profile,
             units: &self.project.units,
@@ -202,7 +410,7 @@ struct Geometry {
 
 impl Geometry {
     fn load(path: &Path) -> Result<Self> {
-        let mesh = mesh::read_3mf(path)?;
+        let mesh = mesh::load_3mf(path)?;
         ensure!(!mesh.triangles.is_empty(), "mesh has no triangles");
         let mut min = mesh.vertices[0];
         let mut max = min;
@@ -229,40 +437,113 @@ impl Geometry {
     }
 }
 
-fn serve(mut stream: TcpStream, files: &Files) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+const MAX_UPLOAD: u64 = 32 * 1024 * 1024;
+
+fn post(viewer: &Viewer, path: &str, mut input: impl Read, length: u64) -> Result<Vec<u8>> {
+    match path {
+        "/api/select" => {
+            ensure!(length <= 16384, "Selection too large");
+            #[derive(Deserialize)]
+            struct Selection {
+                id: String,
+            }
+            let mut data = vec![0; length as usize];
+            input.read_exact(&mut data)?;
+            let selection: Selection = serde_json::from_slice(&data)?;
+            viewer.change(Some(&selection.id))
+        }
+        "/api/rebuild" => viewer.change(None),
+        "/api/upload-3mf" => {
+            ensure!(
+                length > 0 && length <= MAX_UPLOAD,
+                "Choose a nonempty .3mf file up to 32 MB"
+            );
+            let mut file = tempfile::NamedTempFile::new()?;
+            ensure!(
+                io::copy(&mut input.take(length), &mut file)? == length,
+                "Incomplete upload"
+            );
+            #[derive(Serialize)]
+            struct Upload {
+                ok: bool,
+                mesh: Geometry,
+            }
+            let mesh = Geometry::load(file.path()).context("Cannot read 3MF")?;
+            Ok(serde_json::to_vec(&Upload { ok: true, mesh })?)
+        }
+        _ => anyhow::bail!("Unknown endpoint"),
+    }
+}
+
+fn serve(mut stream: TcpStream, viewer: &Viewer) -> Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut lines = BufReader::new((&stream).take(16384)).lines();
+    // Keep buffered body bytes when the headers and upload arrive together.
+    let mut input = BufReader::new(&stream);
+    let mut lines = Read::by_ref(&mut input).take(16384).lines();
     let request = lines.next().context("empty request")??;
     let mut parts = request.split_whitespace();
-    let method = parts.next();
-    let path = parts.next().unwrap_or_default().split('?').next();
-    for line in lines {
-        let line = line?;
+    let method = parts.next().unwrap_or_default();
+    let path = parts
+        .next()
+        .unwrap_or_default()
+        .split('?')
+        .next()
+        .unwrap_or_default();
+    let mut length = None;
+    let mut host = String::new();
+    let mut origin = None;
+    loop {
+        let line = lines.next().context("Incomplete headers")??;
         if line.is_empty() {
             break;
         }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case("host") {
-                let host = value.trim().split(':').next().unwrap_or_default();
-                ensure!(
-                    host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost"),
-                    "invalid host"
-                );
+        let (key, value) = line.split_once(':').context("Invalid header")?;
+        let value = value.trim();
+        match key.to_ascii_lowercase().as_str() {
+            "host" => host = value.to_ascii_lowercase(),
+            "origin" => origin = Some(value.to_ascii_lowercase()),
+            "content-length" => {
+                ensure!(length.is_none(), "Duplicate length");
+                length = Some(value.parse::<u64>()?);
             }
+            "transfer-encoding" => anyhow::bail!("Unsupported transfer encoding"),
+            _ => {}
         }
     }
     let json = "application/json";
     let body;
     let (status, mime, bytes) = match (method, path) {
-        (Some("GET"), Some("/")) => ("200 OK", "text/html; charset=utf-8", HTML.as_bytes()),
-        (Some("GET"), Some("/api/state")) => {
-            body = serde_json::to_vec(&files.state())?;
+        _ if !matches!(host.split(':').next(), Some("127.0.0.1" | "localhost"))
+            || (method == "POST" && origin.is_some_and(|o| o != format!("http://{host}"))) =>
+        {
+            ("403 Forbidden", "text/plain", b"Forbidden".as_slice())
+        }
+        ("GET", "/") => ("200 OK", "text/html; charset=utf-8", HTML.as_bytes()),
+        ("GET", "/api/state") => {
+            body = serde_json::to_vec(&viewer.current().state(&viewer.parts))?;
             ("200 OK", json, body.as_slice())
         }
-        (Some("GET"), Some("/api/version")) => {
-            body = serde_json::to_vec(&serde_json::json!({"version_token": files.version()}))?;
+        ("GET", "/api/version") => {
+            body = serde_json::to_vec(
+                &serde_json::json!({"version_token":viewer.current().version().0}),
+            )?;
             ("200 OK", json, body.as_slice())
+        }
+        ("POST", "/api/select" | "/api/rebuild" | "/api/upload-3mf") => {
+            let status = match post(viewer, path, input, length.unwrap_or(0)) {
+                Ok(data) => {
+                    body = data;
+                    "200 OK"
+                }
+                Err(e) => {
+                    body = serde_json::to_vec(
+                        &serde_json::json!({"ok":false,"error":format!("{e:#}")}),
+                    )?;
+                    "400 Bad Request"
+                }
+            };
+            (status, json, body.as_slice())
         }
         _ => ("404 Not Found", "text/plain", b"Not Found".as_slice()),
     };
@@ -278,13 +559,23 @@ mod tests {
     use zip::{write::SimpleFileOptions, ZipWriter};
 
     fn get(server: &ViewerServer, path: &str) -> Result<(String, String)> {
+        request(server, "GET", path, &[])
+    }
+    fn request(
+        server: &ViewerServer,
+        method: &str,
+        path: &str,
+        data: &[u8],
+    ) -> Result<(String, String)> {
         let mut client = TcpStream::connect(server.addr)?;
-        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        client.set_read_timeout(Some(Duration::from_secs(30)))?;
         write!(
             client,
-            "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
-            server.addr
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n\r\n",
+            server.addr,
+            data.len()
         )?;
+        client.write_all(data)?;
         let mut response = String::new();
         client.read_to_string(&mut response)?;
         let (head, body) = response.split_once("\r\n\r\n").context("missing headers")?;
@@ -332,7 +623,7 @@ mod tests {
             out.join("verification.json"),
             r#"{"status":"pass","stats":{"vertices":3}}"#,
         )?;
-        let server = start_server(&dir.path().join("cub3d.toml"), 0)?;
+        let server = start_server(dir.path(), None, 0, false)?;
         assert_eq!(
             server.url(),
             format!("http://127.0.0.1:{}", server.addr.port())
@@ -391,7 +682,7 @@ mod tests {
             &path,
             fs::read_to_string(&path)?.replace("out/part.3mf", "custom.3mf"),
         )?;
-        let server = start_server(&path, 0)?;
+        let server = start_server(dir.path(), Some(&path), 0, false)?;
         let out = dir.path().join("out");
         let mesh = dir.path().join("custom.3mf");
         let empty = json(&server, "/api/state")?;
@@ -413,6 +704,112 @@ mod tests {
         }
         fs::remove_file(mesh)?;
         assert_ne!(token, json(&server, "/api/version")?);
+        Ok(())
+    }
+
+    fn send(server: &ViewerServer, path: &str, data: &[u8], code: u16) -> Result<Value> {
+        let (head, body) = request(server, "POST", path, data)?;
+        assert!(
+            head.starts_with(&format!("HTTP/1.1 {code} ")),
+            "{head} {body}"
+        );
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    #[test]
+    fn discovery_and_selection() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let base = dir.path();
+        for part in [
+            "fixtures/bracket-hole",
+            "alpha",
+            "fixtures/zeta",
+            "ignored/nested",
+        ] {
+            manifest::init(&base.join(part), false)?;
+        }
+        let server = start_server(base, None, 0, false)?;
+        let state = json(&server, "/api/state")?;
+        assert_eq!(state["active_project"], "bracket-hole");
+        assert!(state["mesh"].is_null() && state["build_error"].is_null());
+        let parts = state["projects"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0]["id"], "alpha");
+        assert_eq!(parts[1]["manifest"], "fixtures/bracket-hole/cub3d.toml");
+        assert_eq!(parts[2]["id"], "zeta");
+        let next = send(&server, "/api/select", br#"{"id":"alpha"}"#, 200)?;
+        assert_eq!(next["active_project"], "alpha");
+        assert_ne!(next["version_token"], state["version_token"]);
+        assert_eq!(
+            next["version_token"],
+            json(&server, "/api/version")?["version_token"]
+        );
+        assert_eq!(
+            send(&server, "/api/select", br#"{"id":"../ignored"}"#, 400)?["ok"],
+            false
+        );
+        assert_eq!(json(&server, "/api/state")?, next);
+        manifest::init(base, false)?;
+        let (parts, i) = discover(base, None)?;
+        assert_eq!(parts[i].manifest, "cub3d.toml");
+        let (parts, i) = discover(base, Some(Path::new("fixtures/zeta/cub3d.toml")))?;
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[i].id, "zeta");
+        Ok(())
+    }
+
+    #[test]
+    fn upload_is_temporary_and_validated() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let server = start_server(dir.path(), None, 0, false)?;
+        let mut client = TcpStream::connect(server.addr)?;
+        write!(
+            client,
+            "POST /api/upload-3mf HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n\r\n",
+            server.addr,
+            MAX_UPLOAD + 1
+        )?;
+        let mut response = String::new();
+        client.read_to_string(&mut response)?;
+        assert!(response.starts_with("HTTP/1.1 400") && response.contains("32 MB"));
+        let before = json(&server, "/api/state")?;
+        let path = dir.path().join("test.3mf");
+        triangle(&path, 3)?;
+        let uploaded = send(&server, "/api/upload-3mf", &fs::read(path)?, 200)?;
+        assert_eq!(uploaded["ok"], true);
+        assert_eq!(uploaded["mesh"]["center"], serde_json::json!([1.5, 2., 2.]));
+        assert_eq!(uploaded["mesh"]["radius"], 2.5);
+        for data in [b"invalid".as_slice(), b""] {
+            let bad = send(&server, "/api/upload-3mf", data, 400)?;
+            assert_eq!(bad["ok"], false);
+            assert!(bad["error"].is_string());
+        }
+        assert_eq!(json(&server, "/api/state")?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn autobuild_and_failed_rebuild() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let server = start_server(dir.path(), None, 0, true)?;
+        let state = json(&server, "/api/state")?;
+        if manifest::find_sculta().is_ok() {
+            assert_eq!(
+                state["verification"]["status"], "pass",
+                "{}",
+                state["build_error"]
+            );
+            assert!(state["mesh"].is_object());
+        } else {
+            assert!(state["build_error"].is_string());
+        }
+        fs::remove_file(dir.path().join("src/part.pipe"))?;
+        let failed = send(&server, "/api/rebuild", b"", 200)?;
+        assert_eq!(failed["ok"], false);
+        assert!(failed["error"].is_string());
+        assert_eq!(failed["state"]["mesh"], state["mesh"]);
         Ok(())
     }
 }
