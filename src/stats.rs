@@ -82,22 +82,90 @@ fn position_ids(vertices: &[Point]) -> Vec<usize> {
         .collect()
 }
 
-fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
+#[derive(Default, serde::Serialize)]
+pub(crate) struct Defects {
+    pub open_edges: Vec<[usize; 2]>,
+    pub non_manifold_edges: Vec<[usize; 2]>,
+    pub inconsistent_winding_edges: Vec<[usize; 2]>,
+    pub degenerate_triangles: Vec<usize>,
+}
+
+pub(crate) fn mesh_defects(mesh: &Mesh, extent: f64) -> Defects {
+    const LIMIT: usize = 2000;
+    let mut d = Defects::default();
+    let face_ids = connectivity(mesh);
+    let mut edges = edge_table(
+        mesh,
+        extent,
+        &face_ids,
+        |face| {
+            if d.degenerate_triangles.len() < LIMIT {
+                d.degenerate_triangles.push(face);
+            }
+        },
+        |_, _| {},
+    );
+    // Sample in face order so caps are stable across reloads. Welded IDs are
+    // original vertex indices, valid even when the viewer rotates GLB positions.
+    for &triangle in &mesh.triangles {
+        let [a, b, c] = face_ids(triangle);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let key = (u.min(v), u.max(v));
+            let list = match edges.remove(&key).and_then(|e| e.issue()) {
+                Some(Issue::Open) => &mut d.open_edges,
+                Some(Issue::Winding) => &mut d.inconsistent_winding_edges,
+                Some(Issue::NonManifold) => &mut d.non_manifold_edges,
+                None => continue,
+            };
+            if list.len() < LIMIT {
+                list.push([key.0, key.1]);
+            }
+        }
+    }
+    d
+}
+
+enum Issue {
+    Open,
+    Winding,
+    NonManifold,
+}
+
+impl Edge {
+    fn issue(&self) -> Option<Issue> {
+        let [forward, reverse] = self.directions;
+        match forward + reverse {
+            1 => Some(Issue::Open),
+            2 if forward != reverse => Some(Issue::Winding),
+            2 => None,
+            _ => Some(Issue::NonManifold),
+        }
+    }
+}
+
+fn connectivity(mesh: &Mesh) -> impl Fn([usize; 3]) -> [usize; 3] {
     let ids = mesh.weld_seams.then(|| position_ids(&mesh.vertices));
-    let face_ids = |face: [usize; 3]| match &ids {
+    move |face: [usize; 3]| match &ids {
         Some(ids) => face.map(|i| ids[i]),
         None => face,
-    };
+    }
+}
+
+fn edge_table(
+    mesh: &Mesh,
+    extent: f64,
+    face_ids: impl Fn([usize; 3]) -> [usize; 3],
+    mut degenerate: impl FnMut(usize),
+    mut adjacent: impl FnMut(usize, usize),
+) -> HashMap<(usize, usize), Edge> {
     let area_epsilon = 2e-12 * extent.powi(2);
-    let volume_epsilon = 1e-12 * extent.powi(3);
     let mut edges = HashMap::new();
-    let mut neighbors = vec![Vec::new(); mesh.triangles.len()];
     for (face, &triangle) in mesh.triangles.iter().enumerate() {
         let [a, b, c] = face_ids(triangle);
         let [p, q, r] = [a, b, c].map(|i| mesh.vertices[i]);
         let [x, y, z] = cross(sub(q, p), sub(r, p));
         if a == b || b == c || c == a || x.hypot(y).hypot(z) <= area_epsilon {
-            stats.degenerate_triangles += 1;
+            degenerate(face);
         }
         for (u, v) in [(a, b), (b, c), (c, a)] {
             let edge = edges.entry((u.min(v), u.max(v))).or_insert(Edge {
@@ -106,11 +174,27 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
             });
             edge.directions[usize::from(u > v)] += 1;
             if edge.first_face != face {
-                neighbors[face].push(edge.first_face);
-                neighbors[edge.first_face].push(face);
+                adjacent(face, edge.first_face);
             }
         }
     }
+    edges
+}
+
+fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
+    let volume_epsilon = 1e-12 * extent.powi(3);
+    let face_ids = connectivity(mesh);
+    let mut neighbors = vec![Vec::new(); mesh.triangles.len()];
+    let mut edges = edge_table(
+        mesh,
+        extent,
+        &face_ids,
+        |_| stats.degenerate_triangles += 1,
+        |a, b| {
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+        },
+    );
     let mut moment = [0.; 3];
     let mut total_six_volume = 0.;
     let mut volumes = Vec::new();
@@ -140,13 +224,17 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
                 // All faces incident to an edge belong to this shell. Count it once.
                 if let Some(edge) = edges.remove(&(u.min(v), u.max(v))) {
                     edge_count += 1;
-                    let [forward, reverse] = edge.directions;
-                    closed &= forward + reverse == 2;
-                    match forward + reverse {
-                        1 => stats.open_edges += 1,
-                        2 if forward != reverse => stats.inconsistent_winding_edges += 1,
-                        2 => (),
-                        _ => stats.non_manifold_edges += 1,
+                    match edge.issue() {
+                        Some(Issue::Open) => {
+                            closed = false;
+                            stats.open_edges += 1;
+                        }
+                        Some(Issue::NonManifold) => {
+                            closed = false;
+                            stats.non_manifold_edges += 1;
+                        }
+                        Some(Issue::Winding) => stats.inconsistent_winding_edges += 1,
+                        None => (),
                     }
                 }
             }
@@ -180,4 +268,44 @@ fn topology(mesh: &Mesh, stats: &mut MeshStats, extent: f64) -> Vec<f64> {
         stats.centroid_mm = centroid.iter().all(|x| x.is_finite()).then_some(centroid);
     }
     volumes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defects_follow_incidence_and_area_checks() {
+        let mut mesh = Mesh {
+            vertices: vec![
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [0., 1., 0.],
+                [0., 0., 1.],
+                [0.5, 0., 0.],
+            ],
+            triangles: vec![[0, 1, 2], [0, 1, 3]],
+            ..Mesh::default()
+        };
+        assert_eq!(mesh_defects(&mesh, 1.).inconsistent_winding_edges, [[0, 1]]);
+        mesh.triangles.push([1, 0, 4]);
+        let d = mesh_defects(&mesh, 1.);
+        assert_eq!(d.non_manifold_edges, [[0, 1]]);
+        assert!(d.inconsistent_winding_edges.is_empty());
+        assert_eq!(d.degenerate_triangles, [2]);
+        assert_eq!(d.open_edges.len(), mesh_stats(&mesh).open_edges);
+    }
+
+    #[test]
+    fn defect_samples_do_not_limit_verification_counts() {
+        let mesh = Mesh {
+            vertices: vec![[0.; 3]; 6003],
+            triangles: (0..6003).step_by(3).map(|i| [i, i + 1, i + 2]).collect(),
+            ..Mesh::default()
+        };
+        let d = mesh_defects(&mesh, 0.);
+        assert_eq!(d.degenerate_triangles.len(), 2000);
+        assert_eq!(d.open_edges.len(), 2000);
+        assert_eq!(mesh_stats(&mesh).open_edges, 6003);
+    }
 }

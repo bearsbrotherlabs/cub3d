@@ -410,6 +410,7 @@ struct Geometry {
     bbox_max: [f64; 3],
     center: [f64; 3],
     radius: f64,
+    defects: crate::stats::Defects,
 }
 
 impl Geometry {
@@ -435,7 +436,9 @@ impl Geometry {
         let [x, y, z] = std::array::from_fn(|i| max[i] - center[i]);
         let radius = x.hypot(y).hypot(z);
         ensure!(radius.is_finite() && radius > 0., "invalid mesh extent");
+        let extent = (0..3).map(|i| max[i] - min[i]).fold(0., f64::max);
         Ok(Self {
+            defects: crate::stats::mesh_defects(&mesh, extent),
             unit: mesh.unit,
             vertices: mesh.vertices,
             triangles: mesh.triangles,
@@ -711,6 +714,15 @@ mod tests {
         assert_eq!(mesh["triangles"], serde_json::json!([[0, 1, 2]]));
         assert_eq!(mesh["center"], serde_json::json!([1.5, 2., 2.]));
         assert_eq!(mesh["radius"], 2.5);
+        assert_eq!(
+            mesh["defects"],
+            serde_json::json!({
+                "open_edges": [[0,1],[1,2],[0,2]],
+                "non_manifold_edges": [],
+                "inconsistent_winding_edges": [],
+                "degenerate_triangles": []
+            })
+        );
         assert_eq!(state["verification"]["stats"]["vertices"], 3);
         assert_eq!(state["verification_stale"], false);
         assert_eq!(state["build_manifest"]["sculta_version"], "test");
@@ -888,6 +900,28 @@ mod tests {
         assert_eq!(failed["ok"], false);
         assert!(failed["error"].is_string());
         assert_eq!(failed["state"]["mesh"], state["mesh"]);
+        Ok(())
+    }
+
+    #[test]
+    fn viewer_defects_use_displayed_glb_indices() -> Result<()> {
+        let mut mesh = crate::glb::parse(&crate::glb::tests::cube())?.mesh;
+        assert!(mesh.weld_seams);
+        mesh.rotate_y_up_to_z_up();
+        let removed = mesh.triangles.remove(0);
+        // Split a remaining face at its attribute seams.
+        for index in &mut mesh.triangles[0] {
+            mesh.vertices.push(mesh.vertices[*index]);
+            *index = mesh.vertices.len() - 1;
+        }
+        let corners = removed.map(|i| mesh.vertices[i]);
+        let geometry = Geometry::from_mesh(mesh)?;
+        assert_eq!(geometry.defects.open_edges.len(), 3);
+        for edge in geometry.defects.open_edges {
+            assert!(edge
+                .iter()
+                .all(|&i| corners.contains(&geometry.vertices[i])));
+        }
         Ok(())
     }
 

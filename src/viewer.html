@@ -95,7 +95,7 @@ code { color:var(--accent) }
 #slice button { width:30px; height:30px; font-weight:600; border-radius:7px; font-size:12px }
 input { width:clamp(90px,28vw,208px); accent-color:var(--accent); margin:0 10px; cursor:ew-resize }
 output { min-width:8ch; text-align:right; white-space:nowrap }
-@media(max-width:800px) {
+@media(max-width:1000px) {
   :root { --edge:12px; --bottom:146px }
   #dock { flex-direction:column; align-items:flex-start; gap:4px }
   .group + .group { border:0; padding:0; margin:0 auto }
@@ -114,10 +114,66 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   }
 }
 @media(prefers-reduced-motion:reduce) { #live { animation:none } }
+:root { --danger:#ff9ca5; --hover:#ffffff10; --active:#56dbc51c }
+[data-theme=studio] { color-scheme:light; --accent:#00695f; --muted:#475866; --line:#25374524;
+  --danger:#aa2435; --hover:#203a5210; --active:#009f8520; background:#eef1f3; color:#182732 }
+[data-theme=studio] .glass { background:#fffffff2; border-color:#20344924; box-shadow:0 6px 26px #1e35451c,0 1px 3px #1e354512 }
+[data-theme=studio] :is(#size,h3,summary,#dock button) { color:#354755 }
+[data-theme=studio] #bar #picker { background:#edf2f5; color:#162733 }
+[data-theme=studio] :is(#bar button:hover,#parts [role=option]:hover,#dock button:hover,#slice button:hover) { color:#102330; background:var(--hover) }
+[data-theme=studio] :is(#dock,#slice) button[aria-pressed=true] { color:var(--accent); background:var(--active) }
+[data-theme=studio] #badge { color:#844a00; background:#fff0d2 }
+[data-theme=studio] #badge.pass { color:#00643b; background:#d8f6e7 }
+[data-theme=studio] #badge.fail { color:var(--danger); background:#ffe4e7 }
+[data-theme=studio] #updated { text-shadow:0 1px 4px white }
+#dropzone { color:#6de5d3 }
+#notice,.failure h3,.panel .danger { color:var(--danger) }
+section.failure { position:relative; padding:12px; border-radius:8px }
+.failure:has(button):hover { background:var(--hover) }
+.failure:has([aria-pressed=true]) { background:#ff59651c; border-left-color:var(--danger) }
+.failure button { display:block; margin-top:8px; padding:0; font-size:12px; color:var(--accent) }
+.failure button:after { content:""; position:absolute; inset:0; border-radius:8px }
+.failure button:focus-visible:after { outline:2px solid var(--accent) }
+#clearHighlight { right:var(--edge); top:130px; padding:7px 13px; color:var(--danger); font-weight:600 }
+.panel { width:min(310px,100vw - 24px); padding:16px; z-index:3; max-height:calc(100dvh - 24px); overflow:auto }
+#look,#notesPanel { bottom:var(--bottom); right:max(var(--edge),50vw - 455px); max-height:calc(100dvh - var(--bottom) - 12px) }
+body:has(#slice:not([hidden])) :is(#look,#notesPanel) { bottom:calc(var(--bottom) + 56px); max-height:calc(100dvh - var(--bottom) - 68px) }
+.panel header,.actions { display:flex; align-items:center; justify-content:space-between; gap:5px }
+.actions,.panel h3 { margin-top:12px }
+.panel button { border-radius:8px; background:var(--hover); padding:7px 9px; font-size:12px; font-weight:600 }
+.actions button { flex:1 }
+.panel button:hover,.panel button[aria-pressed=true] { background:var(--active); color:var(--accent); box-shadow:inset 0 0 0 1px currentColor }
+.panel header button { padding:2px 8px; font-size:16px }
+.panel button:disabled { opacity:.55; cursor:default }
+.panel .primary,#count,.pin { background:var(--accent); color:#0b1923 }
+[data-theme=studio] :is(.panel .primary,#count,.pin) { color:white }
+.panel button.primary:hover { background:var(--accent); color:#0b1923; filter:brightness(1.1) }
+[data-theme=studio] .panel button.primary:hover { color:white }
+#shadow { width:100%; margin-top:15px }
+#shadow[aria-pressed=true]:before { content:"✓  " }
+#notes { position:relative }
+#count { position:absolute; top:0; right:2px; min-width:16px; padding:1px 4px; border-radius:12px; font-weight:bold }
+#pins { position:fixed; inset:0; pointer-events:none }
+.pin { position:absolute; transform:translate(-50%,-50%); pointer-events:auto; border-radius:50%; border:2px solid white;
+  min-width:28px; height:28px; font-weight:bold; box-shadow:0 2px 8px #10192370; transition:opacity .15s }
+.pin.behind:not(:hover,:focus) { opacity:.55 }
+canvas.pinning { cursor:crosshair }
+#noteText { width:100%; height:92px; resize:vertical; margin-top:12px; border-radius:8px; padding:9px; font:inherit;
+  color:inherit; background:var(--hover); border:1px solid var(--line); outline-color:var(--accent) }
+#noteList { max-height:22vh; overflow:auto }
+#noteList button { width:100%; text-align:left; margin-top:6px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+@media(max-width:500px) {
+  #dock { width:calc(100vw - 12px); padding:4px }
+  #dock .group { width:100%; justify-content:space-between; gap:0 }
+  #dock button { min-width:0; flex:1; padding:0; font-size:clamp(8px,2.25vw,10px) }
+  #clearHighlight { top:auto; bottom:var(--bottom) }
+  body:has(#slice:not([hidden])) #clearHighlight { bottom:calc(var(--bottom) + 54px) }
+}
 </style>
 </head>
 <body>
 <canvas id="viewport" aria-label="3D mesh. Drag to orbit, Shift-drag to pan, scroll to zoom, double-click to fit."></canvas>
+<div id="pins" class="hud"></div>
 <div class="hud glass" id="bar">
   <button id="picker" aria-haspopup="listbox" aria-controls="parts" aria-expanded="false" hidden>
     <span id="partName"></span>
@@ -152,6 +208,30 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   <button data-axis="x">X</button><button data-axis="y">Y</button><button data-axis="z">Z</button>
   <input id="ratio" aria-label="Section position" type="range" min="0" max="100" step="0.1" value="50"><output for="ratio" id="distance"></output>
 </div>
+<button id="clearHighlight" class="hud glass" hidden>× Clear highlight</button>
+<aside class="hud glass panel" id="look" hidden aria-label="Scene look">
+  <header><h2>Scene / Look</h2><button aria-label="Close scene" data-close>×</button></header>
+  <h3>Theme</h3>
+  <div class="actions"><button data-theme-choice="dark">Dark</button><button data-theme-choice="studio">Studio</button></div>
+  <h3>Lighting</h3>
+  <div class="actions"><button data-light="softbox">Softbox</button><button data-light="warm">Warm</button><button data-light="technical">Technical</button></div>
+  <button id="shadow">Ground shadow</button>
+</aside>
+<aside class="hud glass panel" id="notesPanel" hidden aria-label="Pin notes">
+  <header><h2>Pin notes</h2><button aria-label="Close notes" data-close>×</button></header>
+  <div class="actions"><button id="placePin">Hide panel to place pin</button></div>
+  <p>Click the mesh to add a pin. Drag to orbit. Press Esc to finish.</p>
+  <div id="noteList"></div>
+  <div class="actions"><button id="copyNotes" class="primary">Copy for Agent</button><button id="downloadNotes">Download JSON</button></div>
+  <div class="actions"><button class="danger" id="clearNotes">Clear all</button></div>
+  <p id="copyStatus" role="status"></p>
+</aside>
+<aside class="hud glass panel" id="editor" hidden aria-label="Edit pin">
+  <header><h2 id="pinTitle"></h2><button aria-label="Close pin" data-close>×</button></header>
+  <p id="coords"></p>
+  <textarea id="noteText" aria-label="Feedback" placeholder="Describe the change…"></textarea>
+  <div class="actions"><button id="deletePin" class="danger">Delete pin</button><button id="done" class="primary">Done</button></div>
+</aside>
 <nav class="hud glass" id="dock" aria-label="Viewport controls">
   <div class="group" id="views"></div>
   <div class="group" id="tools"></div>
@@ -162,6 +242,18 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
 const $ = id => document.getElementById(id);
 const canvas = $('viewport');
 const query = new URLSearchParams(location.search);
+function stored(key) {
+  try { return JSON.parse(localStorage.getItem('cub3d:'+key)); } catch { return null; }
+}
+function save(key,value) {
+  try { localStorage.setItem('cub3d:'+key,JSON.stringify(value)); }
+  catch { notice('Browser storage unavailable. Changes will only last until reload.'); }
+}
+const lights = ['softbox','warm','technical'], themes = ['dark','studio'];
+const choice = (key,list) => [query.get(key),stored(key)].find(x=>list.includes(x)) ?? list[0];
+let theme = choice('theme',themes), light = choice('light',lights);
+let shadow = stored('shadow:'+theme) ?? (theme==='studio');
+let highlight, spinning = false, lastTick, pinning = false;
 const presets = {
   iso:[Math.PI/4, Math.asin(1/Math.sqrt(3))],
   front:[0,0], right:[Math.PI/2,0], top:[0,Math.PI/2],
@@ -226,7 +318,14 @@ function prepare(mesh) {
       box.push(...corner,...end);
     }
   }
-  return {lo,hi,data,box:new Float32Array(box),mesh};
+  return {lo,hi,data,box:new Float32Array(box),mesh,points,local};
+}
+
+function sectionPlane() {
+  if (!cutting || ratio===1) return [0,0,0,1];
+  const i = axes.indexOf(axis), plane = [0,0,0,geometry.lo[i]+ratio*(geometry.hi[i]-geometry.lo[i])];
+  plane[i] = 1;
+  return plane;
 }
 
 function createRenderer() {
@@ -271,19 +370,26 @@ function createRenderer() {
     }`,`
     in vec2 screen;
     uniform float spacing, gridOpacity;
+    uniform bool bright, shadow;
     out vec4 color;
     void main(){
       float vignette = smoothstep(.12,1.42,length(screen));
       vec3 bg = mix(vec3(20,25,35),vec3(11,14,20),vignette)/255.;
+      if (bright) bg = mix(vec3(.995),vec3(.9,.925,.94),vignette);
       vec3 pos = transpose(basis)*vec3((screen-shift)/scale,0.);
       vec3 eye = transpose(basis)[2];
-      if (abs(eye.z)>.001 && spacing>0.) {
+      if (abs(eye.z)>.001 && (spacing>0. || shadow)) {
         vec2 xy = pos.xy - eye.xy*(pos.z+bounds.z)/eye.z;
-        vec2 uv = xy/spacing;
+        vec2 uv = xy/max(.00001,spacing);
         vec2 line = abs(fract(uv-.5)-.5)/max(fwidth(uv),vec2(.00001));
         float grid = 1.-smoothstep(.05,1.,min(line.x,line.y)/pixelRatio);
         float fade = (1.-smoothstep(.8,2.45,length(xy)))*smoothstep(.0,.18,abs(eye.z));
-        bg += vec3(.058,.08,.105)*grid*fade*gridOpacity;
+        bg += (bright ? vec3(-.10,-.09,-.08) : vec3(.058,.08,.105))*grid*fade*gridOpacity;
+        if (shadow && eye.z>0.) {
+          vec2 d = xy/max(bounds.xy,vec2(.08));
+          float contact = exp(-1.35*dot(d,d))+.36*exp(-.62*dot(d,d));
+          bg *= 1.-contact*smoothstep(.0,.16,eye.z)*(bright ? .23 : .61);
+        }
       }
       color = vec4(bg,1.);
     }`);
@@ -302,6 +408,7 @@ function createRenderer() {
     in vec3 point, n, bary;
     uniform vec4 plane;
     uniform float wire;
+    uniform int lighting;
     out vec4 color;
     void main(){
       vec3 edge = smoothstep(vec3(0.), fwidth(bary)*pixelRatio*1.05, bary);
@@ -321,6 +428,12 @@ function createRenderer() {
       float ambient = .34+.075*normal.z+.065*studioPos.y-.04*studioPos.x;
       vec3 shaded = albedo*(ambient+.59*key+.24*fill+.16*rim)
                     + vec3(.8,.92,1.)*(.11*sheen+.16*fresnel);
+      if (lighting==1) {
+        shaded = albedo*(vec3(.26,.34,.5)*(1.+.45*fill)+vec3(1.,.72,.38)*(.86*key+.29*rim))
+                 + vec3(1.,.9,.68)*(.21*sheen+.12*fresnel);
+      } else if (lighting==2) {
+        shaded = albedo*(.2+.84*key+.28*fill+.25*rim)+vec3(.32*pow(sheen,3.));
+      }
       shaded = mix(shaded,vec3(.066,.12,.18),wire*(1.-min(edge.x,min(edge.y,edge.z))));
       if (band>0. && cut>-band) shaded = mix(shaded,vec3(1.,.74,.31),.76);
       color = vec4(shaded,1.);
@@ -328,10 +441,10 @@ function createRenderer() {
 
   const cage = program(`
     layout(location=0) in vec3 position;
-    void main(){ gl_Position = project(position); }`,`
+    void main(){ gl_Position = project(position); gl_PointSize = 7.*pixelRatio; }`,`
     out vec4 color;
-    uniform float opacity;
-    void main(){ color = vec4(.36,.92,.88,.72*opacity); }`);
+    uniform vec4 tint;
+    void main(){ color = tint; }`);
 
   function buffer(stride) {
     const vao = gl.createVertexArray(), vbo = gl.createBuffer();
@@ -344,7 +457,11 @@ function createRenderer() {
     gl.bindVertexArray(null);
     return {vao,vbo};
   }
-  const part = buffer(6), box = buffer(3);
+  const part = buffer(6), box = buffer(3), overlay = buffer(3);
+  function mark(data) {
+    gl.bindBuffer(gl.ARRAY_BUFFER,overlay.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
+  }
   function upload(data) {
     for (const [target,values] of [[part,data.data],[box,data.box]]) {
       gl.bindBuffer(gl.ARRAY_BUFFER,target.vbo);
@@ -381,6 +498,8 @@ function createRenderer() {
     let u = use(studio);
     const step = mesh && opacity.grid ? 10**Math.round(Math.log10(mesh.radius/5))/mesh.radius : 0;
     gl.uniform1f(u.gridOpacity,opacity.grid);
+    gl.uniform1i(u.bright,theme==='studio');
+    gl.uniform1i(u.shadow,Boolean(mesh && shadow));
     gl.uniform1f(u.spacing,step);
     gl.uniform3fv(u.bounds,geometry?.hi ?? [0,0,0]);
     gl.drawArrays(gl.TRIANGLES,0,3);
@@ -390,25 +509,39 @@ function createRenderer() {
     gl.bindVertexArray(part.vao);
     u = use(surface);
     gl.uniform1f(u.wire,opacity.wireframe);
-    const plane = [0,0,0,1];
-    if (cutting && ratio<1) {
-      const i = axes.indexOf(axis);
-      plane[i] = 1;
-      plane[3] = geometry.lo[i]+ratio*(geometry.hi[i]-geometry.lo[i]);
-    }
-    gl.uniform4fv(u.plane,plane);
+    gl.uniform1i(u.lighting,lights.indexOf(light));
+    gl.uniform4fv(u.plane,sectionPlane());
     gl.drawArrays(gl.TRIANGLES,0,mesh.triangles.length*3);
-    if (opacity.bbox) {
+    if (opacity.bbox || highlight) {
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-      gl.bindVertexArray(box.vao);
-      gl.uniform1f(use(cage).opacity,opacity.bbox);
-      gl.drawArrays(gl.LINES,0,24);
+      u = use(cage);
+      if (opacity.bbox && !highlight?.box) {
+        gl.bindVertexArray(box.vao);
+        gl.uniform4f(u.tint,...(theme==='studio' ? [0,.38,.46] : [.36,.92,.88]),.84*opacity.bbox);
+        gl.drawArrays(gl.LINES,0,24);
+      }
+      if (highlight) {
+        const {box:bounds,faces,count,amber} = highlight;
+        gl.bindVertexArray(bounds ? box.vao : overlay.vao);
+        gl.uniform4f(u.tint,1,amber ? .56 : .15,amber ? .02 : .21,1);
+        // Collapsed faces may rasterize no fragments. Include edges and points.
+        if (faces) {
+          gl.drawArrays(gl.TRIANGLES,0,faces);
+          gl.drawArrays(gl.POINTS,0,faces);
+        }
+        // WebGL line width is often fixed at one device pixel.
+        for (const [x,y] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
+          gl.uniform2f(u.shift,sx+2*x*dpr/w,sy+2*y*dpr/h);
+          gl.drawArrays(gl.LINES,faces,count);
+        }
+      }
       gl.disable(gl.BLEND);
     }
+    return {x:(1+sx)*w/(2*dpr),y:(1-sy)*h/(2*dpr),scale:span/(2*dpr),...camera};
   }
-  return {upload,draw};
+  return {upload,draw,mark};
 }
 
 // The dock, URL parameters and public API all use the same state transitions.
@@ -421,6 +554,11 @@ function schedule() {
 }
 function tick(now) {
   animation = null;
+  if (spinning && !glide && geometry) {
+    yaw = (yaw+Math.min(60,now-lastTick)*.00038)%(2*Math.PI);
+    view = 'custom';
+  }
+  lastTick = now;
   if (glide) {
     const t = clamp((now-glide.start)/380,0,1);
     glide.update(1-(1-t)**3);
@@ -432,16 +570,16 @@ function tick(now) {
     if (t===1) fades.delete(key);
   }
   render();
-  if (glide || fades.size) schedule();
+  if (glide || fades.size || (spinning && geometry)) schedule();
 }
 function cancelGlide() {
   if (!glide) return;
   glide = null;
   if (view!=='custom' && (yaw!==presets[view][0] || pitch!==presets[view][1])) view = 'custom';
 }
-function moveCamera([azimuth,elevation],animate,refit) {
+function moveCamera([azimuth,elevation],animate,refit,focus) {
   const mesh = geometry?.mesh;
-  const target = refit && mesh ? {center:mesh.center,radius:mesh.radius} : frame;
+  const target = focus ?? (refit && mesh ? {center:mesh.center,radius:mesh.radius} : frame);
   glide = null;
   if (animate && !reducedMotion.matches && frame && mesh) {
     const a = yaw, b = pitch, offset = pan.slice(), origin = frame;
@@ -476,6 +614,7 @@ function fit() {
 }
 function setView(name,{animate=false}={}) {
   if (!Object.hasOwn(presets,name)) throw new RangeError('Unknown camera view');
+  spinning = false;
   view = name;
   moveCamera(presets[name],animate,glide?.refit ?? false);
 }
@@ -514,7 +653,7 @@ function capturePng() {
 }
 function getState() {
   return {
-    ready, versionToken:state?.version_token ?? null, view,
+    ready, versionToken:state?.version_token ?? null, view, theme, light, shadow, turntable:spinning,
     section:cutting ? {axis,ratio} : null,
     stats:state?.verification?.stats ?? null, verification:state?.verification ?? null
   };
@@ -554,6 +693,60 @@ button('tools','snap','Snap','<path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0
   link.href = capturePng();
   link.click();
 });
+button('tools','scene','Scene','<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',()=>{
+  const open = $('look').hidden;
+  closePanels();
+  $('look').hidden = !open;
+  render();
+});
+button('tools','notes','Notes','<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',()=>{
+  const open = !pinning;
+  closePanels();
+  pinning = open;
+  if (open) spinning = false;
+  $('notesPanel').hidden = !open;
+  render();
+});
+element($('notes'),'span').id = 'count';
+$('placePin').onclick = ()=>{ $('notesPanel').hidden = true; };
+button('tools','turntable','Turntable','<path d="M9 8l6 4-6 4zM5 6a10 8 0 1 1-3 6M5 2v5H1"/>',()=>{
+  closePanels();
+  spinning = !spinning;
+  lastTick = performance.now();
+  schedule();
+  render();
+});
+function closePanels() {
+  pinning = false;
+  $('look').hidden = $('notesPanel').hidden = $('editor').hidden = true;
+  editing = null;
+}
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = ()=>{ closePanels(); render(); };
+function updateLook() {
+  document.body.dataset.theme = theme;
+  for (const b of document.querySelectorAll('[data-theme-choice],[data-light]')) {
+    b.setAttribute('aria-pressed',b.dataset.themeChoice===theme || b.dataset.light===light);
+  }
+  $('shadow').setAttribute('aria-pressed',shadow);
+  render();
+}
+for (const b of document.querySelectorAll('[data-theme-choice]')) b.onclick = ()=>{
+  theme = b.dataset.themeChoice;
+  save('theme',theme);
+  shadow = stored('shadow:'+theme) ?? (theme==='studio');
+  updateLook();
+};
+for (const b of document.querySelectorAll('[data-light]')) b.onclick = ()=>{
+  light = b.dataset.light;
+  save('light',light);
+  updateLook();
+};
+$('shadow').onclick = ()=>{
+  shadow = !shadow;
+  save('shadow:'+theme,shadow);
+  updateLook();
+};
+updateLook();
 for (const b of document.querySelectorAll('[data-axis]')) {
   b.onclick = () => setSection(b.dataset.axis,ratio);
 }
@@ -601,7 +794,14 @@ for (const event of ['pointerdown','focusin']) {
     if (!parts.hidden && !parts.contains(e.target) && !picker.contains(e.target)) closePicker();
   });
 }
-window.addEventListener('keydown',e=>{ if (e.key==='Escape') { closePicker(); showDrawer(false); } });
+window.addEventListener('keydown',e=>{
+  if (e.key==='Escape') {
+    closePicker();
+    showDrawer(false);
+    closePanels();
+    clearHighlight();
+  }
+});
 
 function updatePicker(data) {
   const projects = data.projects ?? [];
@@ -637,7 +837,8 @@ function updatePicker(data) {
 }
 
 function triad({right,up,eye}) {
-  const colors = ['#ff7885','#79df99','#69b1ff'];
+  const bright = theme==='studio';
+  const colors = bright ? ['#c9344b','#087952','#2364bb'] : ['#ff7885','#79df99','#69b1ff'];
   const svg = $('axes');
   svg.replaceChildren();
   function add(type,attrs,text='') {
@@ -650,18 +851,20 @@ function triad({right,up,eye}) {
     const x = right[i]*34, y = -up[i]*34;
     const color = colors[i];
     add('line',{x2:x,y2:y,stroke:color,'stroke-width':2});
-    add('circle',{cx:x,cy:y,r:9,fill:color,stroke:'#141923'});
-    add('text',{x,y:y+4,fill:'#101621',stroke:'none','text-anchor':'middle'},axes[i].toUpperCase());
+    add('circle',{cx:x,cy:y,r:9,fill:color,stroke:bright ? 'white' : '#141923'});
+    add('text',{x,y:y+4,fill:bright ? 'white' : '#101621',stroke:'none','text-anchor':'middle'},axes[i].toUpperCase());
   }
   if (eye.every(x=>Math.abs(x)<.95)) add('circle',{r:3,fill:'#c8d4df',stroke:'none'});
 }
 function render() {
   if (!renderer) return;
   const cam = camera();
-  renderer.draw(cam);
+  projection = renderer.draw(cam);
   if (options.hud!=='full') return;
   triad(cam);
-  const toggles = {...options,cut:cutting};
+  projectPins();
+  canvas.classList.toggle('pinning',pinning);
+  const toggles = {...options,cut:cutting,notes:pinning,scene:!$('look').hidden,turntable:spinning};
   for (const b of document.querySelectorAll('#dock button:not(#fit):not(#snap)')) {
     b.setAttribute('aria-pressed', b.id===view || toggles[b.id]===true);
   }
@@ -677,17 +880,26 @@ let drag;
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
   if (drag) return;
+  spinning = false;
+  if (!pinning && !$('look').hidden) closePanels();
+  render();
   if (glide) {
     cancelGlide();
     render();
   }
   canvas.setPointerCapture(e.pointerId);
-  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button!==0 || e.shiftKey};
+  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button!==0 || e.shiftKey,moved:false};
+};
+canvas.onpointerup = e => {
+  if (drag?.id===e.pointerId && pinning && !drag.moved && !drag.pan && geometry && options.hud==='full')
+    dropPin(e.clientX,e.clientY);
 };
 canvas.onlostpointercapture = () => { drag = null; };
 canvas.onpointermove = e => {
   if (drag?.id!==e.pointerId) return;
   const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+  if (pinning && !drag.moved && Math.hypot(dx,dy)<4) return;
+  drag.moved = true;
   drag.x = e.clientX;
   drag.y = e.clientY;
   if (drag.pan || e.shiftKey) {
@@ -702,12 +914,201 @@ canvas.onpointermove = e => {
 };
 canvas.onwheel = e => {
   e.preventDefault();
+  spinning = false;
   cancelGlide();
   zoom = clamp(zoom*Math.exp(-e.deltaY*(e.deltaMode===1 ? .04 : .0012)),.02,100);
   render();
 };
-canvas.ondblclick = fit;
+canvas.ondblclick = ()=>{ if (!pinning) fit(); };
 window.addEventListener('resize',render);
+
+// Build conservative bounds lazily, only for meshes with pins. Skipping
+// nearby groups of facets keeps occlusion tests cheap during orbit.
+const batchSize = 64;
+function pickBounds({mesh,points}) {
+  const batches = [];
+  for (let start=0;start<mesh.triangles.length;start+=batchSize) {
+    const lo = [Infinity,Infinity,Infinity], hi = [-Infinity,-Infinity,-Infinity];
+    const end = Math.min(start+batchSize,mesh.triangles.length);
+    for (let f=start;f<end;f++) {
+      for (const i of mesh.triangles[f]) {
+        const p = points[i];
+        for (let j=0;j<3;j++) {
+          lo[j] = Math.min(lo[j],p[j]);
+          hi[j] = Math.max(hi[j],p[j]);
+        }
+      }
+    }
+    const center = lo.map((v,i)=>(v+hi[i])/2), extent = sub(hi,center);
+    batches.push({center,r2:dot(extent,extent)+1e-12});
+  }
+  return batches;
+}
+// Orthographic rays start in front of the unit sphere. Test both sides so
+// exposed back faces in section views are pickable too.
+function raycast(origin,eye,stopAt=Infinity) {
+  const {points,mesh} = geometry, dir = eye.map(v=>-v);
+  const plane = sectionPlane();
+  let nearest = stopAt, hit = null;
+  const batches = geometry.batches ??= pickBounds(geometry);
+  for (let f=0;f<mesh.triangles.length;f++) {
+    if (f%batchSize===0) {
+      const {center,r2} = batches[f/batchSize];
+      const dx = center[0]-origin[0], dy = center[1]-origin[1], dz = center[2]-origin[2];
+      const depth = dx*dir[0]+dy*dir[1]+dz*dir[2];
+      if (dx*dx+dy*dy+dz*dz-depth*depth>r2) {
+        f += batchSize-1;
+        continue;
+      }
+    }
+    const [i,j,k] = mesh.triangles[f];
+    const a = points[i], b = points[j], c = points[k];
+    const x = b[0]-a[0], y = b[1]-a[1], z = b[2]-a[2];
+    const X = c[0]-a[0], Y = c[1]-a[1], Z = c[2]-a[2];
+    const px = dir[1]*Z-dir[2]*Y, py = dir[2]*X-dir[0]*Z, pz = dir[0]*Y-dir[1]*X;
+    const det = x*px+y*py+z*pz;
+    if (Math.abs(det)<1e-15) continue;
+    const tx = origin[0]-a[0], ty = origin[1]-a[1], tz = origin[2]-a[2];
+    const u = (tx*px+ty*py+tz*pz)/det;
+    if (u<0 || u>1) continue;
+    const qx = ty*z-tz*y, qy = tz*x-tx*z, qz = tx*y-ty*x;
+    const v = (dir[0]*qx+dir[1]*qy+dir[2]*qz)/det;
+    if (v<0 || u+v>1) continue;
+    const t = (X*qx+Y*qy+Z*qz)/det;
+    if (t<0 || t>=nearest) continue;
+    const point = origin.map((s,n)=>s+t*dir[n]);
+    if (dot(point,plane)>plane[3]+1e-9) continue;
+    if (stopAt!==Infinity) return true;
+    nearest = t;
+    hit = {point,normal:unit(cross([x,y,z],[X,Y,Z]))};
+  }
+  return hit;
+}
+
+let notes = [], noteKey, editing, projection;
+function loadNotes(data) {
+  const key = 'notes:'+(data.upload ? 'file:'+data.project_name : 'project:'+data.active_project);
+  if (key!==noteKey) {
+    closePanels();
+    noteKey = key;
+    const saved = stored(key);
+    const vector = a=>Array.isArray(a) && a.length===3 && a.every(Number.isFinite);
+    notes = Array.isArray(saved) ? saved.filter(n=>vector(n?.position) && vector(n.normal) && typeof n.text==='string') : [];
+  }
+  updateNotes();
+}
+function updateNotes() {
+  $('count').textContent = notes.length || '';
+  $('count').hidden = !notes.length;
+  $('copyStatus').textContent = '';
+  $('pins').replaceChildren();
+  $('noteList').replaceChildren();
+  for (const id of ['copyNotes','downloadNotes','clearNotes']) $(id).disabled = !notes.length || !geometry;
+  $('placePin').disabled = !geometry;
+  notes.forEach((note,i)=>{
+    const pin = element($('pins'),'button',i+1);
+    pin.className = 'pin';
+    pin.title = 'Pin '+(i+1)+' · '+note.text;
+    const row = element($('noteList'),'button',(i+1)+'. '+(note.text || 'Untitled pin'));
+    row.disabled = !geometry;
+    pin.onclick = row.onclick = ()=>editPin(note);
+  });
+}
+function dropPin(x,y) {
+  const p = projection;
+  const origin = p.eye.map((v,i)=>2*v+((x-p.x)*p.right[i]+(p.y-y)*p.up[i])/p.scale);
+  const hit = raycast(origin,p.eye);
+  if (!hit) return notice('Click a visible mesh surface to place a pin.');
+  const {center,radius} = geometry.mesh;
+  const note = {position:hit.point.map((v,i)=>center[i]+radius*v),normal:hit.normal,text:''};
+  notes.push(note);
+  save(noteKey,notes);
+  updateNotes();
+  editPin(note);
+}
+function editPin(note) {
+  spinning = false;
+  cancelGlide();
+  editing = note;
+  $('look').hidden = $('notesPanel').hidden = true;
+  $('editor').hidden = false;
+  $('pinTitle').textContent = 'Pin '+(notes.indexOf(note)+1);
+  $('coords').textContent = note.position.map(showValue).join(', ')+' '+displayUnit(geometry.mesh);
+  $('noteText').value = note.text;
+  render();
+  $('noteText').focus();
+}
+function projectPins() {
+  const p = projection;
+  $('pins').hidden = !p;
+  if (!p) return;
+  const plane = sectionPlane();
+  notes.forEach((note,i)=>{
+    const pin = $('pins').children[i], point = geometry.local(note.position);
+    const x = p.x+p.scale*dot(point,p.right), y = p.y-p.scale*dot(point,p.up);
+    pin.hidden = dot(plane,point)>plane[3]+1e-8 || x<0 || x>innerWidth || y<0 || y>innerHeight;
+    if (!pin.hidden) {
+      pin.style.left = x+'px';
+      pin.style.top = y+'px';
+      // Zoom, pan, lighting and HUD changes do not affect occlusion.
+      const key = [yaw,pitch,cutting,axis,ratio].join('/');
+      if (pin.dataset.occlusion!==key) {
+        const origin = point.map((v,j)=>v+2*p.eye[j]);
+        pin.classList.toggle('behind',Boolean(raycast(origin,p.eye,2-1e-6)));
+        pin.dataset.occlusion = key;
+      }
+    }
+    if (editing===note) {
+      const el = $('editor'), w = el.offsetWidth, h = el.offsetHeight;
+      el.style.left = clamp(x+w+36<innerWidth ? x+24 : x-w-24,12,innerWidth-w-12)+'px';
+      el.style.top = clamp(y-36,12,innerHeight-h-12)+'px';
+    }
+  });
+}
+$('noteText').oninput = e=>{
+  editing.text = e.target.value;
+  save(noteKey,notes);
+  const i = notes.indexOf(editing);
+  $('pins').children[i].title = 'Pin '+(i+1)+' · '+editing.text;
+  $('noteList').children[i].textContent = (i+1)+'. '+(editing.text || 'Untitled pin');
+};
+$('done').onclick = ()=>{
+  editing = null;
+  $('editor').hidden = true;
+  $('notesPanel').hidden = !pinning;
+  render();
+};
+$('deletePin').onclick = ()=>{
+  notes.splice(notes.indexOf(editing),1);
+  save(noteKey,notes);
+  updateNotes();
+  $('done').click();
+};
+$('clearNotes').onclick = ()=>{
+  if (!confirm('Delete all pins for this mesh?')) return;
+  notes = [];
+  save(noteKey,notes);
+  updateNotes();
+};
+function noteExport() {
+  return JSON.stringify({project:state.project_name,unit:displayUnit(geometry.mesh),up:'Z',
+    pins:notes.map((note,i)=>({number:i+1,...note}))});
+}
+$('copyNotes').onclick = async()=>{
+  const markdown = '## Cub3D feedback · '+state.project_name+' ('+displayUnit(geometry.mesh)+', Z-up)\n\n'+
+    notes.map((n,i)=>(i+1)+'. '+n.text).join('\n')+'\n\n```json\n'+noteExport()+'\n```';
+  try {
+    await navigator.clipboard.writeText(markdown);
+    $('copyStatus').textContent = 'Copied feedback and coordinates.';
+  } catch { $('copyStatus').textContent = 'Clipboard unavailable. Use Download JSON.'; }
+};
+$('downloadNotes').onclick = ()=>{
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([noteExport()],{type:'application/json'}));
+  link.download = 'cub3d-notes.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
 
 function displayUnit(mesh) {
   return mesh.unit==='millimeter' ? 'mm' : mesh.unit==='meter' ? 'm' : mesh.unit;
@@ -733,6 +1134,57 @@ function rows(parent,data) {
     const cell = element(list,'dd',showValue(value));
     cell.title = JSON.stringify(value) ?? '';
   }
+}
+function clearHighlight() {
+  if (highlight) {
+    highlight.button.setAttribute('aria-pressed',false);
+    highlight.button.textContent = highlight.hint;
+    cancelGlide();
+  }
+  highlight = null;
+  $('clearHighlight').hidden = true;
+  render();
+}
+$('clearHighlight').onclick = clearHighlight;
+function inspectFailure(card,f) {
+  const code = String(f.code ?? f.check).toLowerCase();
+  const kind = /non.?manifold/.test(code) ? 'non_manifold_edges' :
+    /winding|orientation/.test(code) ? 'inconsistent_winding_edges' :
+    /degenerate/.test(code) ? 'degenerate_triangles' :
+    /open|boundary/.test(code) ? 'open_edges' : null;
+  const samples = geometry.mesh.defects?.[kind] ?? [];
+  const hint = samples.length ? 'Inspect · '+samples.length+(f.actual>samples.length ? ' sampled' : '') :
+    /bbox|dimension|cent(er|re|roid)|unit|bounding/.test(code) ? 'Inspect bounds' : 'Focus whole mesh';
+  const action = element(card,'button',hint);
+  action.setAttribute('aria-pressed',false);
+  action.title = hint+' · '+(f.check ?? f.code);
+  action.onclick = ()=>{
+    if (highlight?.button===action) return clearHighlight();
+    clearHighlight();
+    closePanels();
+    spinning = false;
+    const {mesh,points} = geometry;
+    const triangles = kind==='degenerate_triangles' ? samples.map(i=>mesh.triangles[i]) : [];
+    const edges = triangles.length ? triangles.flatMap(([a,b,c])=>[[a,b],[b,c],[c,a]]) : samples;
+    highlight = {button:action,hint,box:!samples.length,amber:kind==='inconsistent_winding_edges',
+      faces:triangles.length*3,count:edges.length ? edges.length*2 : 24};
+    action.setAttribute('aria-pressed',true);
+    action.textContent = 'Clear highlight';
+    $('clearHighlight').hidden = false;
+    let focus;
+    if (samples.length) {
+      const indices = (triangles.length ? triangles : edges).flat();
+      const vertices = indices.map(i=>points[i]);
+      const lines = edges.flatMap(([a,b])=>points[a].concat(points[b]));
+      renderer.mark(triangles.length ? vertices.flat().concat(lines) : lines);
+      const center = axes.map((_,i)=>vertices.reduce((sum,p)=>sum+p[i],0)/vertices.length);
+      const radius = vertices.reduce((r,p)=>Math.max(r,Math.hypot(...sub(p,center))),.06);
+      focus = {center:center.map((v,i)=>mesh.center[i]+mesh.radius*v),radius:mesh.radius*radius};
+    }
+    if (innerWidth<900) showDrawer(false);
+    view = 'iso';
+    moveCamera(presets.iso,true,true,focus);
+  };
 }
 function inspector(data) {
   const {project_name,profile,units,verification:v,build_manifest:build,mesh,verification_stale:stale} = data;
@@ -760,11 +1212,12 @@ function inspector(data) {
     for (const f of v.failures) {
       const card = element(report,'section');
       card.className = 'failure';
-      element(card,'h3',f.check);
+      element(card,'h3',f.check ?? f.code);
       const fields = {expected:f.expected,actual:f.actual};
       if (f.tolerance!=null) fields.tolerance = f.tolerance;
       rows(card,fields);
       element(card,'p',f.suggestion);
+      if (mesh && !stale) inspectFailure(card,f);
     }
   }
   if (v?.stats) {
@@ -802,7 +1255,9 @@ $('notice').onclick = ()=>notice('');
 function applyState(next) {
   const updated = Boolean(state);
   const switched = next.upload || state?.upload || next.active_project!==state?.active_project;
+  if (highlight) clearHighlight();
   geometry = next.mesh ? prepare(next.mesh) : null;
+  loadNotes(next);
   notice(geometry && next.build_error ? next.build_error : '');
   if (geometry) {
     renderer.upload(geometry);
