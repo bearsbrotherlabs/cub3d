@@ -55,6 +55,8 @@ fn starter_with_real_sculta() -> anyhow::Result<()> {
     assert!(String::from_utf8(human.stdout)?.contains("bbox_mm"));
 
     fs::write(root.join("out/part.3mf"), b"invalid archive")?;
-    assert_eq!(verify(false)?["failures"][0]["check"], "3mf");
+    let invalid = verify(false)?;
+    assert_eq!(invalid["failures"][0]["check"], "3mf");
+    assert_eq!(invalid["failures"][1]["check"], "provenance_mesh_hash");
     Ok(())
 }

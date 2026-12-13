@@ -3,6 +3,7 @@ mod manifest;
 mod mesh;
 mod sculta;
 mod verify;
+mod viewer;
 
 use std::{
     fs,
@@ -50,6 +51,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect the exported mesh in a live, offline browser viewer.
+    View {
+        #[arg(long, value_name = "path", default_value = "cub3d.toml")]
+        manifest: PathBuf,
+        /// Loopback port (defaults to 7331 if available, 0 picks a free port).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Print the URL without opening the browser.
+        #[arg(long)]
+        no_open: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -72,6 +84,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Verify { manifest, json } => verify_project(&manifest, json),
+        Command::View {
+            manifest,
+            port,
+            no_open,
+        } => viewer::run(&manifest, port, no_open),
     }
 }
 
@@ -89,6 +106,15 @@ fn verify_project(path: &Path, json: bool) -> Result<()> {
     };
     if root.join(&project.outputs.preview).is_file() {
         report.preview = Some(project.outputs.preview.clone());
+    }
+    if let Err(err) = verify::check_provenance(root, &project, &mut report) {
+        report.fail(
+            "provenance",
+            "readable build record and artifacts",
+            format!("{err:#}"),
+            serde_json::Value::Null,
+            "Run cub3d build to refresh the build manifest and artifacts.",
+        );
     }
     let encoded = serde_json::to_string_pretty(&report)?;
     fs::create_dir_all(root.join("out"))?;

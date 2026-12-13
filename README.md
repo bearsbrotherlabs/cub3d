@@ -19,9 +19,10 @@ cub3d init --dir my-part
 cd my-part
 cub3d build
 cub3d verify --json
+cub3d view
 ```
 
-Open `out/preview.png` to inspect the starter block. Edit `src/part.pipe` and the targets in `cub3d.toml`, then repeat the build and verification commands. See [fixtures](fixtures/) for a bracket with a through-hole and a hollow tube.
+Leave the viewer running. Edit `src/part.pipe` and the targets in `cub3d.toml`, then repeat the build and verification commands in a second terminal. See [fixtures](fixtures/) for a bracket with a through-hole and a hollow tube.
 
 ## Commands
 
@@ -31,8 +32,45 @@ Open `out/preview.png` to inspect the starter block. Edit `src/part.pipe` and th
 | `cub3d doctor` | Checks the Sculta version, reports its binary hash and checks project pins when present. Set `CUB3D_SCULTA_BIN` to select an executable. A version string alone cannot prove the Git revision. |
 | `cub3d build` | Runs Sculta with `--strict --unit mm --no-fs` and writes `out/part.3mf`, `out/preview.png` and `out/build-manifest.json`. |
 | `cub3d verify` | Checks the existing 3MF, saves `out/verification.json` and exits nonzero on failure. Add `--json` for machine-readable stdout. |
+| `cub3d view` | Opens the exported 3MF in an offline WebGL 2 viewer and watches for new outputs. |
 
 The `mesh_basic` profile checks millimeter units, triangle validity, edge closure and winding, component count, positive signed volume per shell, XYZ spans and optional volume and triangle limits. It does not certify self-intersections or CAD B-reps. The preview renders the source scene. Only the single-part 3MF mesh is verified.
+
+## Live viewer
+
+`cub3d view [--manifest <path>] [--port <port>] [--no-open]` serves only on `127.0.0.1`. It prints the URL and opens your browser unless you pass `--no-open`. The default port is 7331 with automatic fallback if occupied. Use `--port 0` for a free port or specify a fixed port to require it. Stop the server with Ctrl+C.
+
+You can start before the first build. Every 750 ms the page checks `/api/version` for changes to the configured mesh, verification report and build record. It fetches `/api/state` on startup and after changes, keeping the current camera. A missing report or one older than the mesh or build record shows **PENDING**. Run `cub3d verify` to refresh it.
+
+- Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Double-click or choose **Fit** to recenter. Front looks along +Y with +Z up.
+- Click the project pill for verification measurements, failures and build provenance. Toggle **Wire**, **BBox** and **Grid** for reference geometry.
+- **Cut** clips along X, Y or Z from the lower to the upper bound. Amber backfaces reveal the interior. **Snap** saves the canvas as a PNG without controls.
+
+### Camera URLs and agent captures
+
+Append a query to the printed URL, for example `/?view=front&hud=none` or `/?view=iso&section=0.5&axis=x&grid=1`.
+
+| Parameter | Values |
+| --- | --- |
+| `view` | `iso` (default), `front`, `right`, `top`, `back`, `left`, `bottom` |
+| `wireframe`, `bbox`, `grid` | `0` (default) or `1` |
+| `section`, `axis` | Ratio from 0 to 1 enables clipping along `x`, `y` or `z` (default) |
+| `hud` | `full` (default), `minimal` (pill only), `none` |
+
+After building, wait for `html[data-cub3d-ready="true"]` in the browser. This marks the first rendered state, which can also be an empty project. Check `/api/state` for `mesh_error` if the mesh is missing. Camera and section calls render synchronously.
+
+```js
+const viewer = window.cub3dViewer;
+viewer.setOptions({ hud: "none", wireframe: false, bbox: false, grid: false });
+const images = ["iso", "front", "top"].map(name => {
+  viewer.setView(name);
+  return viewer.capturePng(); // PNG data URL
+});
+viewer.setSection("z", 0.5);
+const slice = viewer.capturePng();
+viewer.clearSection();
+const { ready, versionToken, view, section, stats, verification } = viewer.getState();
+```
 
 ## GitHub Actions
 

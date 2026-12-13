@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en" data-cub3d-ready="false">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Cub3D Viewer</title>
+<style>
+:root { --accent:#6de5d3; --muted:#9daabd; --line:#ffffff1a; --edge:22px; --bottom:108px }
+* { box-sizing:border-box }
+[hidden], [data-hud="none"] .hud, [data-hud="minimal"] .hud:not(#status) { display:none !important }
+body { margin:0; overflow:hidden; color:#ecf2fa; background:#0b0e14; font:14px/1.45 "Segoe UI",system-ui,sans-serif }
+canvas { display:block; width:100vw; height:100dvh; touch-action:none; cursor:grab }
+canvas:active { cursor:grabbing }
+button { background:none; font:inherit; color:inherit; border:0; cursor:pointer; transition:background .14s,color .14s }
+button:focus-visible, summary:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+svg { display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round }
+.glass { position:fixed; background:linear-gradient(125deg,#202734ed,#161c26ed); backdrop-filter:blur(18px);
+  border:1px solid #ffffff1c; box-shadow:0 12px 32px #0004,inset 0 1px #ffffff06; border-radius:16px }
+#status { top:var(--edge); left:var(--edge); max-width:calc(100vw - 2 * var(--edge)); padding:9px 13px;
+  display:flex; align-items:center; gap:11px; height:46px; border-radius:24px; white-space:nowrap }
+#status:hover { border-color:#ffffff42 }
+#name { font-size:14px; font-weight:600; text-overflow:ellipsis; overflow:hidden; min-width:0 }
+#live { flex:none; width:6px; height:6px; background:var(--accent); box-shadow:0 0 8px #6de5d373; border-radius:50%; animation:watch 3s ease-in-out infinite }
+#live.off { animation:none; background:#ffad68; box-shadow:none }
+@keyframes watch { 50% { opacity:.5 } }
+#badge { font-size:10px; font-weight:700; letter-spacing:.08em; padding:3px 7px; border-radius:6px; background:#ffbc491a; color:#ffca72 }
+#badge.pass { background:#47ed9b1c; color:#65ecab }
+#badge.fail { background:#ff627525; color:#ff8794 }
+#size, dd, output, code { font:12px/1.5 Consolas,"SFMono-Regular",monospace }
+#size { padding-left:12px; border-left:1px solid var(--line); color:#c4cfdd }
+#chevron { color:var(--muted); transition:transform .16s }
+[aria-expanded=true] #chevron { transform:rotate(180deg) }
+#updated { position:fixed; left:50%; bottom:calc(var(--bottom) + 58px); transform:translateX(-50%); font-size:12px; color:var(--accent); opacity:0; pointer-events:none; text-shadow:0 1px 4px #000 }
+#drawer { top:calc(var(--edge) + 56px); left:var(--edge); width:min(372px,100vw - 2 * var(--edge));
+  max-height:calc(100dvh - var(--edge) - 68px - var(--bottom)); overflow:auto; padding:18px; scrollbar-width:thin; scrollbar-color:#475164 transparent }
+h2, h3, p, dl, dd { margin:0 }
+h2 { font-size:16px; letter-spacing:-.02em; font-weight:600 }
+h3, summary { font-size:11px; text-transform:uppercase; letter-spacing:.1em; font-weight:650; color:#bcc9da }
+summary { cursor:pointer }
+p, dt { color:var(--muted); font-size:12px }
+p { margin-top:6px; line-height:1.6 }
+section, details { border-top:1px solid var(--line); padding-top:14px; margin-top:14px }
+dl { display:grid; grid-template-columns:auto 1fr; gap:7px 12px; margin-top:11px }
+dd { text-align:right; overflow-wrap:anywhere }
+.failure { border-left:2px solid #ff7d87; padding:0 0 0 12px; overflow-wrap:anywhere }
+.failure h3 { color:#ff9ca5 }
+#message { top:50%; left:50%; transform:translate(-50%,-50%); padding:26px; text-align:center; width:min(360px,90vw); overflow-wrap:anywhere }
+#message svg { color:var(--accent); margin:0 auto 14px }
+code { color:var(--accent) }
+#axes { position:fixed; top:var(--edge); right:var(--edge); pointer-events:none; font:600 11px "Segoe UI",sans-serif }
+#dock, #slice { bottom:var(--edge); left:50%; transform:translateX(-50%); padding:6px; display:flex; gap:2px; align-items:center }
+.group { display:flex; gap:2px }
+.group + .group { border-left:1px solid var(--line); padding-left:7px; margin-left:5px }
+.group button { display:grid; justify-items:center; align-content:center; gap:4px; color:#b8c4d3; font-size:11px;
+  font-weight:500; width:clamp(42px,5.5vw,56px); height:54px; padding:0; border-radius:10px }
+.group button:hover, #slice button:hover { color:white; background:#ffffff0e }
+button[aria-pressed=true] { color:var(--accent); background:#56dbc517; box-shadow:inset 0 0 0 1px #6de5d327 }
+#snap { color:#deebfa }
+#slice { bottom:var(--bottom); padding:7px 14px 7px 7px; border-radius:13px; gap:3px }
+#slice button { width:30px; height:30px; font-weight:600; border-radius:7px; font-size:12px }
+input { width:clamp(90px,28vw,208px); accent-color:var(--accent); margin:0 10px; cursor:ew-resize }
+output { min-width:8ch; text-align:right; white-space:nowrap }
+@media(max-width:670px) {
+  :root { --edge:12px; --bottom:138px }
+  #dock { flex-direction:column; gap:4px }
+  .group + .group { border:0; padding:0; margin:0 }
+  .group button { width:clamp(32px,11vw,46px); height:48px; font-size:10px; gap:2px }
+  #axes { top:64px; width:76px }
+  #status { gap:7px; padding:8px 10px }
+  #size { font-size:11px; padding-left:7px }
+}
+@media(prefers-reduced-motion:reduce) { #live { animation:none } }
+</style>
+</head>
+<body>
+<canvas id="viewport" aria-label="3D mesh. Drag to orbit, Shift-drag to pan, scroll to zoom, double-click to fit."></canvas>
+<button class="hud glass" id="status" aria-controls="drawer" aria-expanded="false" title="Verification and build details">
+  <span id="live" title="Watching outputs"></span>
+  <span id="name">Cub3D</span><span id="badge">PENDING</span><span id="size" hidden></span>
+  <svg id="chevron" width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+</button>
+<aside class="hud glass" id="drawer" hidden aria-label="Inspector">
+  <h2>Inspector</h2><p id="profile"></p>
+  <div id="report"></div>
+  <details id="provenance"><summary>Build provenance</summary><div id="record"></div></details>
+</aside>
+<svg class="hud" id="axes" width="98" height="98" viewBox="-49 -49 98 98" aria-label="XYZ axes"></svg>
+<div class="hud" id="updated" role="status"></div>
+<div class="glass" id="message" hidden role="status">
+  <svg width="38" height="38" viewBox="0 0 32 32"><path d="m16 2 13 7.5v13L16 30 3 22.5v-13zM3 9.5 16 17l13-7.5M16 17v13" /></svg>
+  <h2 id="heading"></h2><p id="reason"></p>
+</div>
+<div class="hud glass" id="slice" hidden>
+  <button data-axis="x">X</button><button data-axis="y">Y</button><button data-axis="z">Z</button>
+  <input id="ratio" aria-label="Section position" type="range" min="0" max="100" step="0.1" value="50"><output for="ratio" id="distance"></output>
+</div>
+<nav class="hud glass" id="dock" aria-label="Viewport controls">
+  <div class="group" id="views"></div>
+  <div class="group" id="tools"></div>
+</nav>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = $('viewport');
+const query = new URLSearchParams(location.search);
+const presets = {
+  iso:[Math.PI/4, Math.asin(1/Math.sqrt(3))],
+  front:[0,0], right:[Math.PI/2,0], top:[0,Math.PI/2],
+  back:[Math.PI,0], left:[-Math.PI/2,0], bottom:[0,-Math.PI/2]
+};
+const axes = ['x','y','z'];
+const options = {wireframe:false, bbox:false, grid:false, hud:'full'};
+let view = 'iso', [yaw,pitch] = presets.iso, zoom = 1, pan = [0,0];
+let axis = 'z', ratio = .5, cutting = false, state, geometry, renderer, ready = false;
+const format = n => String(+n.toFixed(3));
+const clamp = (n,min,max) => Math.max(min, Math.min(max,n));
+const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sub = (a,b) => a.map((v,i) => v-b[i]);
+const unit = a => {
+  const length = Math.hypot(...a) || 1;
+  return a.map(v => v/length);
+};
+const cross = ([x,y,z],[a,b,c]) => [y*c-z*b,z*a-x*c,x*b-y*a];
+
+function camera() {
+  const right = [Math.cos(yaw),Math.sin(yaw),0];
+  const eye = [Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  return {right, up:cross(eye,right), eye};
+}
+
+/* Work in a unit sphere around the mesh to retain precision far from the origin.
+   Split the shading at sharp edges, smoothing only adjacent shallow facets. */
+function prepare(mesh) {
+  const {vertices,triangles,center,radius,bbox_min,bbox_max} = mesh;
+  const local = p => p.map((v,i) => (v-center[i])/radius);
+  const points = vertices.map(local);
+  const adjacent = points.map(() => []);
+  const normals = triangles.map(face => {
+    const [a,b,c] = face.map(i => points[i]);
+    const n = unit(cross(sub(b,a),sub(c,a)));
+    for (const i of face) adjacent[i].push(n);
+    return n;
+  });
+  const data = new Float32Array(triangles.length*18);
+  let offset = 0;
+  triangles.forEach((face,f) => {
+    for (const i of face) {
+      const sum = [0,0,0];
+      for (const n of adjacent[i]) {
+        if (dot(normals[f],n) > .82) {
+          for (let j=0;j<3;j++) sum[j] += n[j];
+        }
+      }
+      data.set(points[i],offset);
+      data.set(unit(sum),offset+3);
+      offset += 6;
+    }
+  });
+  const lo = local(bbox_min), hi = local(bbox_max);
+  const box = [];
+  for (let bits=0;bits<8;bits++) {
+    const corner = lo.map((v,i) => bits & (1<<i) ? hi[i] : v);
+    for (let i=0;i<3;i++) {
+      if (bits & (1<<i)) continue;
+      const end = corner.slice();
+      end[i] = hi[i];
+      box.push(...corner,...end);
+    }
+  }
+  return {lo,hi,data,box:new Float32Array(box),mesh};
+}
+
+function createRenderer() {
+  const gl = canvas.getContext('webgl2',{antialias:true,preserveDrawingBuffer:true,alpha:false});
+  if (!gl) throw new Error('Enable WebGL 2 in your browser to display this mesh.');
+  const common = `#version 300 es
+    precision highp float;
+    uniform mat3 basis;
+    uniform vec2 scale, shift;
+    uniform vec3 bounds;
+    uniform float pixelRatio;
+    vec4 project(vec3 p) {
+      vec3 q = basis*p;
+      return vec4(q.xy*scale + shift, -q.z*.5, 1.);
+    }
+  `;
+  function program(vertex,fragment) {
+    const p = gl.createProgram();
+    for (const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader,common+src);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(p,shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const uniforms = {};
+    for (let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++) {
+      const name = gl.getActiveUniform(p,i).name;
+      uniforms[name] = gl.getUniformLocation(p,name);
+    }
+    return {p,uniforms};
+  }
+
+  const studio = program(`
+    out vec2 screen;
+    void main(){
+      screen = vec2(gl_VertexID==1 ? 3. : -1., gl_VertexID==2 ? 3. : -1.);
+      gl_Position = vec4(screen,0.,1.);
+    }`,`
+    in vec2 screen;
+    uniform float spacing;
+    out vec4 color;
+    void main(){
+      float vignette = smoothstep(.12,1.42,length(screen));
+      vec3 bg = mix(vec3(20,25,35),vec3(11,14,20),vignette)/255.;
+      vec3 pos = transpose(basis)*vec3((screen-shift)/scale,0.);
+      vec3 eye = transpose(basis)[2];
+      if (abs(eye.z)>.001 && spacing>0.) {
+        vec2 xy = pos.xy - eye.xy*(pos.z+bounds.z)/eye.z;
+        vec2 uv = xy/spacing;
+        vec2 line = abs(fract(uv-.5)-.5)/max(fwidth(uv),vec2(.00001));
+        float grid = 1.-smoothstep(.05,1.,min(line.x,line.y)/pixelRatio);
+        float fade = (1.-smoothstep(.8,2.45,length(xy)))*smoothstep(.0,.18,abs(eye.z));
+        bg += vec3(.058,.08,.105)*grid*fade;
+      }
+      color = vec4(bg,1.);
+    }`);
+
+  const surface = program(`
+    layout(location=0) in vec3 position;
+    layout(location=1) in vec3 normal;
+    out vec3 point, n, bary;
+    void main(){
+      point = position;
+      n = normal;
+      bary = vec3(0.);
+      bary[gl_VertexID%3] = 1.;
+      gl_Position = project(position);
+    }`,`
+    in vec3 point, n, bary;
+    uniform vec4 plane;
+    uniform bool wire;
+    out vec4 color;
+    void main(){
+      vec3 edge = smoothstep(vec3(0.), fwidth(bary)*pixelRatio*1.05, bary);
+      float cut = dot(plane.xyz,point)-plane.w;
+      float band = fwidth(cut)*pixelRatio;
+      if (cut>0.) discard;
+      vec3 normal = normalize(gl_FrontFacing ? n : -n);
+      vec3 N = basis*normal;
+      vec3 light = normalize(vec3(-.72,.57,.67));
+      float key = max(dot(N,light),0.);
+      float fill = max(dot(N,normalize(vec3(.9,.15,.48))),0.);
+      float rim = max(dot(N,normalize(vec3(.48,.75,-.46))),0.);
+      float sheen = pow(max(dot(N,normalize(light+vec3(0,0,1))),0.),28.);
+      float fresnel = pow(1.-clamp(N.z,0.,1.),3.);
+      vec3 albedo = gl_FrontFacing ? vec3(.74,.825,.94) : vec3(1.,.575,.23);
+      vec3 studioPos = basis*point;
+      float ambient = .34+.075*normal.z+.065*studioPos.y-.04*studioPos.x;
+      vec3 shaded = albedo*(ambient+.59*key+.24*fill+.16*rim)
+                    + vec3(.8,.92,1.)*(.11*sheen+.16*fresnel);
+      if (wire) shaded = mix(vec3(.066,.12,.18),shaded,min(edge.x,min(edge.y,edge.z)));
+      if (band>0. && cut>-band) shaded = mix(shaded,vec3(1.,.74,.31),.76);
+      color = vec4(shaded,1.);
+    }`);
+
+  const cage = program(`
+    layout(location=0) in vec3 position;
+    void main(){ gl_Position = project(position); }`,`
+    out vec4 color;
+    void main(){ color = vec4(.36,.92,.88,.72); }`);
+
+  function buffer(stride) {
+    const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
+    for (let i=0;i<stride/3;i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,3,gl.FLOAT,false,4*stride,12*i);
+    }
+    gl.bindVertexArray(null);
+    return {vao,vbo};
+  }
+  const part = buffer(6), box = buffer(3);
+  function upload(data) {
+    for (const [target,values] of [[part,data.data],[box,data.box]]) {
+      gl.bindBuffer(gl.ARRAY_BUFFER,target.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+    }
+  }
+  function draw(camera) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1,Math.round(canvas.clientWidth*dpr));
+    const h = Math.max(1,Math.round(canvas.clientHeight*dpr));
+    if (canvas.width!==w || canvas.height!==h) {
+      canvas.width=w; canvas.height=h;
+    }
+    gl.viewport(0,0,w,h);
+    const {right,up,eye} = camera;
+    const matrix = [0,1,2].flatMap(i => [right[i],up[i],eye[i]]);
+    const mesh = geometry?.mesh;
+    const factor = mesh ? mesh.radius/frame.radius*zoom : 1;
+    const span = Math.min(w,h)*.74*factor;
+    const delta = mesh ? sub(mesh.center,frame.center).map(x=>x/mesh.radius) : [0,0,0];
+    const sx = (dot(right,delta)*span + 2*dpr*pan[0])/w;
+    const sy = (dot(up,delta)*span - 2*dpr*pan[1])/h;
+    function use({p,uniforms:u}) {
+      gl.useProgram(p);
+      gl.uniformMatrix3fv(u.basis,false,matrix);
+      gl.uniform2f(u.scale,span/w,span/h);
+      gl.uniform2f(u.shift,sx,sy);
+      if (u.pixelRatio) gl.uniform1f(u.pixelRatio,dpr);
+      return u;
+    }
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
+    let u = use(studio);
+    const step = mesh && options.grid ? 10**Math.round(Math.log10(mesh.radius/5))/mesh.radius : 0;
+    gl.uniform1f(u.spacing,step);
+    gl.uniform3fv(u.bounds,geometry?.hi ?? [0,0,0]);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    if (!mesh) return;
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(part.vao);
+    u = use(surface);
+    gl.uniform1i(u.wire,options.wireframe);
+    const plane = [0,0,0,1];
+    if (cutting && ratio<1) {
+      const i = axes.indexOf(axis);
+      plane[i] = 1;
+      plane[3] = geometry.lo[i]+ratio*(geometry.hi[i]-geometry.lo[i]);
+    }
+    gl.uniform4fv(u.plane,plane);
+    gl.drawArrays(gl.TRIANGLES,0,mesh.triangles.length*3);
+    if (options.bbox) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(box.vao);
+      use(cage);
+      gl.drawArrays(gl.LINES,0,24);
+      gl.disable(gl.BLEND);
+    }
+  }
+  return {upload,draw};
+}
+
+// The dock, URL parameters and public API all use the same state transitions.
+let frame;
+function fit() {
+  const mesh = geometry?.mesh;
+  if (mesh) frame = {center:mesh.center,radius:mesh.radius};
+  zoom = 1;
+  pan = [0,0];
+  render();
+}
+function setView(name) {
+  if (!Object.hasOwn(presets,name)) throw new RangeError('Unknown camera view');
+  view = name;
+  [yaw,pitch] = presets[name];
+  render();
+}
+function setSection(direction,value) {
+  if (!axes.includes(direction) || !Number.isFinite(value)) throw new RangeError('Invalid section');
+  axis = direction;
+  ratio = clamp(value,0,1);
+  cutting = true;
+  render();
+}
+function clearSection() {
+  cutting = false;
+  render();
+}
+function setOptions(values) {
+  for (const key of ['wireframe','bbox','grid']) {
+    if (key in values) options[key] = Boolean(values[key]);
+  }
+  if (['full','minimal','none'].includes(values.hud)) {
+    options.hud = document.body.dataset.hud = values.hud;
+    if (options.hud!=='full') showDrawer(false);
+  }
+  render();
+}
+function capturePng() {
+  render();
+  return canvas.toDataURL('image/png');
+}
+function getState() {
+  return {
+    ready, versionToken:state?.version_token ?? null, view,
+    section:cutting ? {axis,ratio} : null,
+    stats:state?.verification?.stats ?? null, verification:state?.verification ?? null
+  };
+}
+window.cub3dViewer = {setView,setSection,clearSection,setOptions,capturePng,getState};
+
+function button(parent,id,label,icon,action) {
+  const b = document.createElement('button');
+  b.id = id;
+  b.innerHTML = '<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">'+icon+'</svg>';
+  b.append(label);
+  b.onclick = action;
+  $(parent).append(b);
+}
+const faces = {
+  front:'M3 7l9 5v10l-9-5z', right:'M12 12l9-5v10l-9 5z', top:'M3 7l9-5 9 5-9 5z',
+  back:'M12 2l9 5v10l-9-5z', left:'M3 7l9-5v10l-9 5z', bottom:'M3 17l9-5 9 5-9 5z'
+};
+for (const name of Object.keys(presets)) {
+  const face = faces[name] ?? faces.front+faces.right+faces.top;
+  const icon = '<path d="'+face+'" fill="currentColor" fill-opacity=".4" stroke="none"/>'+
+    '<path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/>';
+  button('views',name,name[0].toUpperCase()+name.slice(1),icon,()=>setView(name));
+}
+button('views','fit','Fit','<path d="M9 3H4v5m11-5h5v5M4 16v5h5m11-5v5h-5"/><circle cx="12" cy="12" r="3"/>',fit);
+button('tools','wireframe','Wire','<path d="M12 2l10 17H2zM2 19l14.9-8.5H7.1L22 19M12 2v17"/>',
+  ()=>setOptions({wireframe:!options.wireframe}));
+button('tools','bbox','BBox','<path stroke-dasharray="3 3" d="M3 3h18v18H3z"/><path d="M8 8h8v8H8z"/>',
+  ()=>setOptions({bbox:!options.bbox}));
+button('tools','grid','Grid','<path d="m6 5-4 14h20L18 5zM5 9h14M4 14h16M10 5 9 19m5-14 1 14"/>',
+  ()=>setOptions({grid:!options.grid}));
+button('tools','cut','Cut','<path d="M5 9V5l7-3 7 3v4M5 15v4l7 3 7-3v-4M2 12l10-4 10 4-10 4z"/>',
+  ()=>cutting ? clearSection() : setSection(axis,ratio));
+button('tools','snap','Snap','<path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>',()=>{
+  const link = document.createElement('a');
+  link.download = (state?.project_name || 'cub3d')+'-'+view+'.png';
+  link.href = capturePng();
+  link.click();
+});
+for (const b of document.querySelectorAll('[data-axis]')) {
+  b.onclick = () => setSection(b.dataset.axis,ratio);
+}
+$('ratio').oninput = e => setSection(axis,e.target.valueAsNumber/100);
+function showDrawer(open) {
+  $('drawer').hidden = !open;
+  $('status').setAttribute('aria-expanded',open);
+}
+$('status').onclick = () => showDrawer($('drawer').hidden);
+window.addEventListener('keydown',e=>{ if (e.key==='Escape') showDrawer(false); });
+
+function triad({right,up,eye}) {
+  const colors = ['#ff7885','#79df99','#69b1ff'];
+  const svg = $('axes');
+  svg.replaceChildren();
+  function add(type,attrs,text='') {
+    const el = document.createElementNS('http://www.w3.org/2000/svg',type);
+    for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+    el.textContent = text;
+    svg.append(el);
+  }
+  for (const i of [0,1,2].sort((a,b)=>eye[a]-eye[b])) {
+    const x = right[i]*34, y = -up[i]*34;
+    const color = colors[i];
+    add('line',{x2:x,y2:y,stroke:color,'stroke-width':2});
+    add('circle',{cx:x,cy:y,r:9,fill:color,stroke:'#141923'});
+    add('text',{x,y:y+4,fill:'#101621',stroke:'none','text-anchor':'middle'},axes[i].toUpperCase());
+  }
+  if (eye.every(x=>Math.abs(x)<.95)) add('circle',{r:3,fill:'#c8d4df',stroke:'none'});
+}
+function render() {
+  if (!renderer) return;
+  const cam = camera();
+  renderer.draw(cam);
+  if (options.hud!=='full') return;
+  triad(cam);
+  const toggles = {...options,cut:cutting};
+  for (const b of document.querySelectorAll('#dock button:not(#fit):not(#snap)')) {
+    b.setAttribute('aria-pressed', b.id===view || toggles[b.id]===true);
+  }
+  $('slice').hidden = !cutting;
+  if (!cutting) return;
+  for (const b of document.querySelectorAll('[data-axis]')) b.setAttribute('aria-pressed',b.dataset.axis===axis);
+  $('ratio').value = ratio*100;
+  const i = axes.indexOf(axis), mesh = geometry?.mesh;
+  $('distance').value = mesh ? format(mesh.bbox_min[i]+ratio*(mesh.bbox_max[i]-mesh.bbox_min[i]))+' '+displayUnit(mesh)
+                            : format(ratio*100)+'%';
+}
+let drag;
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.onpointerdown = e => {
+  if (drag) return;
+  canvas.setPointerCapture(e.pointerId);
+  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button!==0 || e.shiftKey};
+};
+canvas.onlostpointercapture = () => { drag = null; };
+canvas.onpointermove = e => {
+  if (drag?.id!==e.pointerId) return;
+  const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (drag.pan || e.shiftKey) {
+    pan[0] += dx;
+    pan[1] += dy;
+  } else {
+    yaw -= dx*.008;
+    pitch = clamp(pitch+dy*.008,-Math.PI/2,Math.PI/2);
+    view = 'custom';
+  }
+  render();
+};
+canvas.onwheel = e => {
+  e.preventDefault();
+  zoom = clamp(zoom*Math.exp(-e.deltaY*(e.deltaMode===1 ? .04 : .0012)),.02,100);
+  render();
+};
+canvas.ondblclick = fit;
+window.addEventListener('resize',render);
+
+function displayUnit(mesh) {
+  return mesh.unit==='millimeter' ? 'mm' : mesh.unit;
+}
+function element(parent,tag,text) {
+  const el = document.createElement(tag);
+  if (text!=null) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function showValue(value) {
+  if (value==null) return '—';
+  if (typeof value==='number') return String(+value.toFixed(6));
+  if (Array.isArray(value)) return value.map(showValue).join(', ');
+  if (typeof value==='object') return JSON.stringify(value);
+  return String(value);
+}
+function rows(parent,data) {
+  const list = element(parent,'dl');
+  for (const [key,value] of Object.entries(data)) {
+    const label = key.replace(/_mm3$/,' (mm³)').replace(/_mm$/,' (mm)').replaceAll('_',' ');
+    element(list,'dt',label[0].toUpperCase()+label.slice(1));
+    const cell = element(list,'dd',showValue(value));
+    cell.title = JSON.stringify(value) ?? '';
+  }
+}
+function inspector(data) {
+  const {project_name,profile,units,verification:v,build_manifest:build,mesh,verification_stale:stale} = data;
+  document.title = project_name+' · Cub3D';
+  $('name').textContent = project_name;
+  const status = stale ? 'pending' : v?.status==='fail' ? 'fail' : mesh && v?.status==='pass' ? 'pass' : 'pending';
+  $('badge').textContent = status.toUpperCase();
+  $('badge').className = status;
+  $('size').hidden = !mesh;
+  if (mesh) $('size').textContent = sub(mesh.bbox_max,mesh.bbox_min).map(format).join(' × ')+' '+displayUnit(mesh);
+  $('profile').textContent = profile+' · '+units+(mesh ? ' · '+mesh.vertices.length+' vertices · '+mesh.triangles.length+' triangles' : '');
+  const report = $('report');
+  report.replaceChildren();
+  if (!v || stale) {
+    const p = element(report,'p',stale ? 'Previous report shown below. Run ' : 'Run ');
+    element(p,'code','cub3d verify');
+    p.append(' to check this build.');
+  }
+  if (Array.isArray(v?.failures)) {
+    for (const f of v.failures) {
+      const card = element(report,'section');
+      card.className = 'failure';
+      element(card,'h3',f.check);
+      const fields = {expected:f.expected,actual:f.actual};
+      if (f.tolerance!=null) fields.tolerance = f.tolerance;
+      rows(card,fields);
+      element(card,'p',f.suggestion);
+    }
+  }
+  if (v?.stats) {
+    const section = element(report,'section');
+    element(section,'h3','Verification');
+    const stats = {...v.stats};
+    const primary = {};
+    for (const key of ['volume_mm3','total_genus','centroid_mm','components','open_edges','non_manifold_edges']) {
+      primary[key] = stats[key];
+      delete stats[key];
+    }
+    rows(section,primary);
+    const details = element(report,'details');
+    element(details,'summary','More measurements');
+    rows(details,stats);
+    if (v.scope_note) element(details,'p',v.scope_note);
+  }
+  $('record').replaceChildren();
+  if (build) rows($('record'),build);
+  else element($('record'),'p','No build record available.');
+}
+function message(title,detail) {
+  $('heading').textContent = title;
+  $('reason').textContent = detail;
+  $('message').hidden = false;
+}
+function applyState(next) {
+  const updated = Boolean(state);
+  geometry = next.mesh ? prepare(next.mesh) : null;
+  if (geometry) {
+    renderer.upload(geometry);
+    $('message').hidden = true;
+  } else {
+    const missing = next.mesh_error?.startsWith('cannot open');
+    message(missing ? 'Waiting for a mesh' : 'Unable to read mesh',missing ? '' : next.mesh_error+' ');
+    $('reason').append('Run ');
+    element($('reason'),'code','cub3d build');
+    $('reason').append(' to load the part here automatically.');
+  }
+  inspector(next);
+  if (geometry && !frame) fit();
+  else render();
+  state = next;
+  ready = true;
+  document.documentElement.dataset.cub3dReady = 'true';
+  if (updated) {
+    $('updated').textContent = 'Updated';
+    $('updated').animate([{opacity:0},{opacity:1,offset:.18},{opacity:1,offset:.65},{opacity:0}],1450);
+  }
+}
+async function request(path) {
+  const response = await fetch('/api/'+path,{cache:'no-store'});
+  if (!response.ok) throw new Error('HTTP '+response.status);
+  return response.json();
+}
+let busy = false;
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    if (!state || (await request('version')).version_token!==state.version_token) {
+      applyState(await request('state'));
+    }
+    $('live').classList.remove('off');
+    $('live').title = 'Watching outputs';
+  } catch (error) {
+    $('live').classList.add('off');
+    $('live').title = 'Retrying · '+error.message;
+    if (!state) message('Waiting for the viewer',error.message+' · Retrying automatically.');
+  } finally {
+    busy = false;
+  }
+}
+try {
+  const name = query.get('view');
+  if (Object.hasOwn(presets,name)) setView(name);
+  setOptions({wireframe:query.get('wireframe')==='1',bbox:query.get('bbox')==='1',
+              grid:query.get('grid')==='1',hud:query.get('hud')});
+  const section = query.get('section'), direction = query.get('axis');
+  if (axes.includes(direction)) axis = direction;
+  if (section?.trim() && Number.isFinite(Number(section))) setSection(axis,Number(section));
+  renderer = createRenderer();
+  render();
+  refresh();
+  setInterval(refresh,750);
+} catch (error) {
+  message('WebGL 2 unavailable',error.message);
+}
+</script>
+</body>
+</html>

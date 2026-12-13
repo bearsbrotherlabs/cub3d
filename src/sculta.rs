@@ -18,14 +18,18 @@ fn check_result(success: bool, stdout: &[u8], stderr: &[u8]) -> Result<()> {
             String::from_utf8_lossy(stdout).trim()
         );
     }
-    let count = json["parts"]
+    let parts = json["parts"]
         .as_object()
-        .context("missing or invalid Sculta parts map")?
-        .len();
+        .context("missing or invalid Sculta parts map")?;
     ensure!(
-        count == 1,
-        "Sculta reported {count} parts, expected exactly one. Multi-part exports are ambiguous."
+        !parts.is_empty(),
+        "Sculta reported 0 parts, expected exactly one."
     );
+    if parts.len() > 1 {
+        let mut names: Vec<_> = parts.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        bail!("Sculta reported {} parts ({}), expected exactly one. Prefix temporary helper or cutter variables with `_` (e.g. `_slot = ...`) so Sculta treats them as local.", parts.len(), names.join(", "));
+    }
     Ok(())
 }
 
@@ -92,7 +96,10 @@ pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
     .arg(&staged_preview)
     .args(["--view", "quad", "--size", "1200"]);
 
-    let mut files = vec![(staged_mesh, mesh), (staged_preview, preview)];
+    let mut files = vec![
+        (staged_mesh.clone(), mesh),
+        (staged_preview.clone(), preview),
+    ];
     for (index, export) in outputs.passthrough.iter().enumerate() {
         let staged = stage
             .path()
@@ -118,6 +125,8 @@ pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
 
     let record = BuildManifest {
         input_sha256,
+        mesh_sha256: Some(manifest::sha256(&staged_mesh)?),
+        preview_sha256: Some(manifest::sha256(&staged_preview)?),
         sculta_binary: bin,
         sculta_version: version,
         sculta_binary_sha256,
@@ -166,11 +175,13 @@ mod tests {
 
     #[test]
     fn rejects_ambiguous_or_missing_parts() {
-        let json = br#"{"ok":true,"parts":{"a":{},"b":{}}}"#;
-        assert!(check_result(true, json, b"")
-            .unwrap_err()
-            .to_string()
-            .contains("2 parts"));
+        let json = br#"{"ok":true,"parts":{"slot":{},"body":{}}}"#;
+        let error = check_result(true, json, b"").unwrap_err().to_string();
+        assert!(error.contains("2 parts (body, slot)"), "{error}");
+        assert!(
+            error.contains("Prefix") && error.contains("`_`") && error.contains("_slot = ..."),
+            "{error}"
+        );
         assert!(check_result(true, br#"{"ok":true,"parts":{}}"#, b"").is_err());
         assert!(check_result(true, b"invalid", b"").is_err());
     }
@@ -186,6 +197,50 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("bad flag"));
+    }
+
+    #[test]
+    fn detects_swapped_build_artifacts() -> Result<()> {
+        use crate::{diagnostics::VerificationReport, verify::check_provenance};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        manifest::init(root, false)?;
+        let path = root.join("cub3d.toml");
+        let project = ProjectManifest::load(&path)?;
+        let mesh = root.join(&project.outputs.mesh);
+        let preview = root.join(&project.outputs.preview);
+        let record = root.join("out/build-manifest.json");
+        let checks = || -> Result<Vec<_>> {
+            let mut report = VerificationReport::new(&project);
+            check_provenance(root, &project, &mut report)?;
+            Ok(report
+                .failures
+                .into_iter()
+                .map(|failure| failure.check)
+                .collect())
+        };
+        build(Some(&path))?;
+        let old_mesh = fs::read(&mesh)?;
+        let old_preview = fs::read(&preview)?;
+        fs::write(root.join(&project.source.entry), "part = box(10, 10, 10)\n")?;
+        build(Some(&path))?;
+        assert!(checks()?.is_empty());
+        fs::write(mesh, old_mesh)?;
+        assert_eq!(checks()?, ["provenance_mesh_hash"]);
+        fs::write(preview, old_preview)?;
+        assert_eq!(
+            checks()?,
+            ["provenance_mesh_hash", "provenance_preview_hash"]
+        );
+        let mut legacy: Value = serde_json::from_slice(&fs::read(&record)?)?;
+        let fields = legacy.as_object_mut().unwrap();
+        fields.remove("mesh_sha256");
+        fields.remove("preview_sha256");
+        fs::write(&record, serde_json::to_vec(&legacy)?)?;
+        assert!(checks()?.is_empty());
+        fs::remove_file(record)?;
+        assert!(checks()?.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -1,14 +1,46 @@
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use serde_json::{json, Value};
 
 use crate::{
-    diagnostics::{Stats, VerificationReport},
-    manifest::ProjectManifest,
+    diagnostics::{MeshStats, VerificationReport},
+    manifest::{sha256, BuildManifest, ProjectManifest},
     mesh::Mesh,
 };
 
 type Point = [f64; 3];
+
+pub fn check_provenance(
+    root: &Path,
+    project: &ProjectManifest,
+    report: &mut VerificationReport,
+) -> anyhow::Result<()> {
+    let path = root.join("out/build-manifest.json");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let record: BuildManifest = serde_json::from_slice(&fs::read(path)?)?;
+    for (artifact, expected, check, suggestion) in [
+        (&project.outputs.mesh, record.mesh_sha256, "provenance_mesh_hash",
+         "The mesh (out/part.3mf) does not match out/build-manifest.json and may no longer match out/preview.png. Run cub3d build again."),
+        (&project.outputs.preview, record.preview_sha256, "provenance_preview_hash",
+         "The preview (out/preview.png) does not match out/build-manifest.json and may show a different mesh. Run cub3d build again."),
+    ] {
+        let Some(expected) = expected else { continue };
+        let file = root.join(artifact);
+        if file.try_exists()? {
+            let actual = sha256(&file)?;
+            if actual != expected {
+                report.fail(check, expected, actual, Value::Null, suggestion);
+            }
+        }
+    }
+    Ok(())
+}
 
 fn sub(a: Point, b: Point) -> Point {
     std::array::from_fn(|i| a[i] - b[i])
@@ -28,7 +60,7 @@ struct Edge {
     directions: [usize; 2],
 }
 
-fn topology(mesh: &Mesh, stats: &mut Stats) -> Vec<f64> {
+fn topology(mesh: &Mesh, stats: &mut MeshStats) -> Vec<f64> {
     let mut edges = HashMap::new();
     let mut neighbors = vec![Vec::new(); mesh.triangles.len()];
     for (face, &[a, b, c]) in mesh.triangles.iter().enumerate() {
@@ -49,16 +81,8 @@ fn topology(mesh: &Mesh, stats: &mut Stats) -> Vec<f64> {
             }
         }
     }
-    for edge in edges.values() {
-        let [forward, reverse] = edge.directions;
-        match forward + reverse {
-            1 => stats.open_edges += 1,
-            2 if forward != reverse => stats.inconsistent_winding_edges += 1,
-            2 => (),
-            _ => stats.non_manifold_edges += 1,
-        }
-    }
-
+    let mut moment = [0.; 3];
+    let mut total_six_volume = 0.;
     let mut volumes = Vec::new();
     let mut seen = vec![false; neighbors.len()];
     for seed in 0..neighbors.len() {
@@ -69,18 +93,62 @@ fn topology(mesh: &Mesh, stats: &mut Stats) -> Vec<f64> {
         let origin = mesh.vertices[mesh.triangles[seed][0]];
         let mut pending = vec![seed];
         let mut six_volume = 0.;
+        let mut local_moment = [0.; 3];
+        let mut vertices = HashSet::new();
+        let mut face_count = 0i64;
+        let mut edge_count = 0i64;
+        let mut closed = true;
         while let Some(face) = pending.pop() {
             if seen[face] {
                 continue;
             }
             seen[face] = true;
+            face_count += 1;
+            let [i, j, k] = mesh.triangles[face];
+            vertices.extend([i, j, k]);
+            for (u, v) in [(i, j), (j, k), (k, i)] {
+                // All faces incident to an edge belong to this shell. Count it once.
+                if let Some(edge) = edges.remove(&(u.min(v), u.max(v))) {
+                    edge_count += 1;
+                    let [forward, reverse] = edge.directions;
+                    closed &= forward + reverse == 2;
+                    match forward + reverse {
+                        1 => stats.open_edges += 1,
+                        2 if forward != reverse => stats.inconsistent_winding_edges += 1,
+                        2 => (),
+                        _ => stats.non_manifold_edges += 1,
+                    }
+                }
+            }
             let [a, b, c] = mesh.triangles[face].map(|i| sub(mesh.vertices[i], origin));
-            six_volume += dot(a, cross(b, c));
+            let weight = dot(a, cross(b, c));
+            six_volume += weight;
+            for axis in 0..3 {
+                local_moment[axis] += (a[axis] + b[axis] + c[axis]) / 4. * weight;
+            }
             pending.extend(&neighbors[face]);
         }
+        let chi = vertices.len() as i64 - edge_count + face_count;
+        stats
+            .shell_genera
+            .push((closed && (2 - chi) % 2 == 0).then_some((2 - chi) / 2));
+        // Translate the signed first moment back to model coordinates.
+        for axis in 0..3 {
+            moment[axis] += local_moment[axis] + origin[axis] * six_volume;
+        }
+        total_six_volume += six_volume;
         volumes.push(six_volume / 6.);
     }
     stats.components = volumes.len();
+    stats.total_genus = stats.shell_genera.iter().copied().sum();
+    if mesh.unit == "millimeter"
+        && stats.nan_vertices == 0
+        && total_six_volume.is_finite()
+        && total_six_volume.abs() / 6. > 1e-12
+    {
+        let centroid = moment.map(|m| m / total_six_volume);
+        stats.centroid_mm = centroid.iter().all(|x| x.is_finite()).then_some(centroid);
+    }
     volumes
 }
 
@@ -94,7 +162,7 @@ fn within(actual: f64, target: f64, tolerance: f64) -> bool {
 pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport {
     let mut report = VerificationReport::new(project);
     let spec = &project.verify;
-    let mut stats = Stats {
+    let mut stats = MeshStats {
         unit: mesh.unit.clone(),
         vertices: mesh.vertices.len(),
         triangles: mesh.triangles.len(),
@@ -103,7 +171,7 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
             .iter()
             .filter(|v| v.iter().any(|x| !x.is_finite()))
             .count(),
-        ..Stats::default()
+        ..MeshStats::default()
     };
     // ProjectManifest::load accepts only mm projects.
     if mesh.unit != "millimeter" {
@@ -175,6 +243,25 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
             0,
             "Remove detached fragments or union parts with overlapping material.",
         );
+    }
+    if let Some(expected) = spec.expected_genus {
+        if stats.total_genus != Some(expected) {
+            report.fail("expected_genus", expected, stats.total_genus, 0,
+                "Check for missing or extra through-holes and repair any open or non-manifold edges.");
+        }
+    }
+    if let Some(spec) = &spec.centroid_mm {
+        if !stats.centroid_mm.is_some_and(|point| {
+            (0..3).all(|i| within(point[i], spec.target[i], spec.tolerance[i]))
+        }) {
+            report.fail(
+                "centroid_mm",
+                json!(spec.target),
+                json!(stats.centroid_mm),
+                json!(spec.tolerance),
+                "Check for shifted holes, slots, or unequal wall thickness.",
+            );
+        }
     }
     // Do not label measurements in raw model units as mm or mm^3.
     if mesh.unit != "millimeter" || stats.nan_vertices > 0 {
@@ -304,7 +391,7 @@ mod tests {
         mesh
     }
 
-    fn failed(project: &ProjectManifest, mesh: &Mesh, check: &str) -> Stats {
+    fn failed(project: &ProjectManifest, mesh: &Mesh, check: &str) -> MeshStats {
         let report = verify_mesh(project, mesh);
         assert_eq!(report.status, "fail", "{report}");
         assert!(report.failures.iter().any(|f| f.check == check), "{report}");
@@ -312,10 +399,51 @@ mod tests {
     }
 
     #[test]
+    fn missing_through_hole() {
+        let mut p = project();
+        p.verify.expected_genus = Some(1);
+        let stats = failed(&p, &cube(), "expected_genus");
+        assert_eq!(stats.shell_genera, [Some(0)]);
+        assert_eq!(stats.total_genus, Some(0));
+    }
+
+    #[test]
+    fn shifted_box_preserves_spans_and_volume() {
+        use crate::manifest::Measurement;
+        let mut p = project();
+        p.verify.centroid_mm = Some(Measurement {
+            target: [1.; 3],
+            tolerance: [0.1; 3],
+        });
+        p.verify.volume_mm3 = Some(Measurement {
+            target: 8.,
+            tolerance: 0.,
+        });
+        assert_eq!(verify_mesh(&p, &cube()).status, "pass");
+        for axis in 0..3 {
+            let mut mesh = cube();
+            for point in &mut mesh.vertices {
+                point[axis] += 2.;
+            }
+            let report = verify_mesh(&p, &mesh);
+            assert_eq!(report.failures.len(), 1);
+            assert_eq!(report.failures[0].check, "centroid_mm");
+            let stats = report.stats.unwrap();
+            assert_eq!(stats.centroid_mm.unwrap()[axis], 3.);
+            assert_eq!(stats.volume_mm3, Some(8.));
+            assert_eq!(stats.bbox_size_mm, Some([2.; 3]));
+        }
+    }
+
+    #[test]
     fn open_shell() {
         let mut mesh = cube();
         mesh.triangles.truncate(10);
-        assert_eq!(failed(&project(), &mesh, "open_edges").open_edges, 4);
+        add_box(&mut mesh, 4., 1., false);
+        let stats = failed(&project(), &mesh, "open_edges");
+        assert_eq!(stats.open_edges, 4);
+        assert_eq!(stats.shell_genera, [None, Some(0)]);
+        assert_eq!(stats.total_genus, None);
     }
 
     #[test]
@@ -338,6 +466,20 @@ mod tests {
         assert_eq!(failed(&p, &mesh, "components").components, 2);
         p.verify.expected_components = 2;
         assert_eq!(verify_mesh(&p, &mesh).status, "pass");
+    }
+
+    #[test]
+    fn centroid_weights_shells_by_signed_volume() {
+        let mut mesh = cube();
+        add_box(&mut mesh, 4., 1., false);
+        let stats = verify_mesh(&project(), &mesh).stats.unwrap();
+        assert_eq!(stats.total_genus, Some(0));
+        assert_eq!(stats.centroid_mm, Some([12.5 / 9., 8.5 / 9., 8.5 / 9.]));
+
+        let mut mesh = cube();
+        add_box(&mut mesh, 4., 2., true);
+        let stats = verify_mesh(&project(), &mesh).stats.unwrap();
+        assert_eq!(stats.centroid_mm, None);
     }
 
     #[test]

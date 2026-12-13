@@ -33,6 +33,10 @@ preview = "out/preview.png"
 
 [verify]
 bbox_mm = { target = [40.0, 25.0, 15.0], tolerance = [0.1, 0.1, 0.1] }
+# Optional checks. Genus counts through-holes. Centroid uses XYZ coordinates in mm.
+# expected_genus = 0
+# centroid_mm = { target = [0.0, 0.0, 0.0], tolerance = [0.1, 0.1, 0.1] }
+# Volume tolerance is absolute in mm³. For 2% of 15000, set tolerance = 300.0.
 volume_mm3 = { target = 15000.0, tolerance = 1.0 }
 max_triangles = 50000
 expected_components = 1
@@ -70,6 +74,8 @@ pub struct Outputs {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Verify {
     pub bbox_mm: Measurement<[f64; 3]>,
+    pub expected_genus: Option<i64>,
+    pub centroid_mm: Option<Measurement<[f64; 3]>>,
     pub volume_mm3: Option<Measurement<f64>>,
     pub max_triangles: Option<usize>,
     #[serde(default = "one_component")]
@@ -153,6 +159,8 @@ impl Lockfile {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BuildManifest {
     pub input_sha256: String,
+    pub mesh_sha256: Option<String>,
+    pub preview_sha256: Option<String>,
     pub sculta_binary: PathBuf,
     pub sculta_version: String,
     pub sculta_binary_sha256: String,
@@ -306,11 +314,15 @@ pub fn doctor(manifest: Option<&Path>, update_lock: bool) -> Result<()> {
     println!("The version string alone cannot confirm the compiled Git revision.");
 
     let path = manifest.unwrap_or_else(|| Path::new("cub3d.toml"));
+    let lock = path.with_file_name("cub3d.lock");
     if manifest.is_some() || path.try_exists()? {
         ProjectManifest::load(path)?;
         println!("Validated {}", path.display());
+    } else if !update_lock && !lock.try_exists()? {
+        println!("No Cub3D project in current directory; run `cub3d init` to scaffold one.");
+        return Ok(());
     }
-    check_lock(&path.with_file_name("cub3d.lock"), update_lock)
+    check_lock(&lock, update_lock)
 }
 
 #[cfg(test)]
