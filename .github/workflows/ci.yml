@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: e6abfe4393e367d77213e9663e30d0542ac92b38
+      hullyeah_commit:
+        description: Full Hullyeah commit SHA to test
+        required: false
+        type: string
+        default: da43dee73d5c20b9f2c15b2b71158d02223973be
 
 permissions:
   contents: read
@@ -38,28 +43,38 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     env:
       SCULTA_COMMIT: ${{ inputs.sculta_commit || 'e6abfe4393e367d77213e9663e30d0542ac92b38' }}
+      HULLYEAH_COMMIT: ${{ inputs.hullyeah_commit || 'da43dee73d5c20b9f2c15b2b71158d02223973be' }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - name: Validate Sculta revision
+      - name: Validate backend revisions
         shell: bash
-        run: '[[ "$SCULTA_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]'
+        run: |
+          [[ "$SCULTA_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]
+          [[ "$HULLYEAH_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/sculta
-          key: sculta-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ env.SCULTA_COMMIT }}
+            target/hullyeah
+          key: backends-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ env.SCULTA_COMMIT }}-${{ env.HULLYEAH_COMMIT }}
       - name: Install Sculta
         shell: bash
         run: |
           cargo install --root target/sculta --git https://github.com/wrong-nebula/sculta --rev "$SCULTA_COMMIT" --locked sculta-cli
           echo "${{ github.workspace }}/target/sculta/bin" >> "$GITHUB_PATH"
+      - name: Install Hullyeah
+        shell: bash
+        run: |
+          cargo install --root target/hullyeah --git https://github.com/wrong-nebula/hullyeah --rev "$HULLYEAH_COMMIT" --locked hullyeah-cli
+          echo "${{ github.workspace }}/target/hullyeah/bin" >> "$GITHUB_PATH"
       - name: Run full suite
         shell: bash
         run: |
           set -o pipefail
+          hullyeah --version
           cargo test 2>&1 | tee cargo-test.log
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -330,7 +330,7 @@ impl Files {
             failure: None,
         };
         if force || (autobuild && !files.mesh.is_file()) {
-            if let Err(err) = crate::sculta::build(Some(&part.path))
+            if let Err(err) = crate::sculta::build(Some(&part.path), force)
                 .and_then(|_| crate::verify::verify_project(&part.path, false))
             {
                 files.failure = Some((files.artifacts(), format!("{err:#}")));
@@ -410,7 +410,13 @@ struct Geometry {
 
 impl Geometry {
     fn load(path: &Path) -> Result<Self> {
-        let mesh = mesh::load_3mf(path)?;
+        let (mut mesh, glb) = mesh::load(path)?;
+        if glb.is_some() {
+            mesh.rotate_y_up_to_z_up();
+        }
+        Self::from_mesh(mesh)
+    }
+    fn from_mesh(mesh: mesh::Mesh) -> Result<Self> {
         ensure!(!mesh.triangles.is_empty(), "mesh has no triangles");
         let mut min = mesh.vertices[0];
         let mut max = min;
@@ -453,22 +459,26 @@ fn post(viewer: &Viewer, path: &str, mut input: impl Read, length: u64) -> Resul
             viewer.change(Some(&selection.id))
         }
         "/api/rebuild" => viewer.change(None),
-        "/api/upload-3mf" => {
+        "/api/upload" | "/api/upload-3mf" => {
             ensure!(
                 length > 0 && length <= MAX_UPLOAD,
-                "Choose a nonempty .3mf file up to 32 MB"
+                "Choose a nonempty .3mf or .glb file up to 32 MB"
             );
-            let mut file = tempfile::NamedTempFile::new()?;
-            ensure!(
-                io::copy(&mut input.take(length), &mut file)? == length,
-                "Incomplete upload"
-            );
+            let mut data = vec![0; length as usize];
+            input.read_exact(&mut data).context("Incomplete upload")?;
             #[derive(Serialize)]
             struct Upload {
                 ok: bool,
                 mesh: Geometry,
             }
-            let mesh = Geometry::load(file.path()).context("Cannot read 3MF")?;
+            let mesh = if data.starts_with(b"glTF") {
+                let mut glb = crate::glb::parse(&data).context("Cannot read GLB")?;
+                glb.mesh.rotate_y_up_to_z_up();
+                glb.mesh
+            } else {
+                mesh::read_3mf(io::Cursor::new(data)).context("Cannot read 3MF")?
+            };
+            let mesh = Geometry::from_mesh(mesh)?;
             Ok(serde_json::to_vec(&Upload { ok: true, mesh })?)
         }
         _ => anyhow::bail!("Unknown endpoint"),
@@ -530,7 +540,7 @@ fn serve(mut stream: TcpStream, viewer: &Viewer) -> Result<()> {
             )?;
             ("200 OK", json, body.as_slice())
         }
-        ("POST", "/api/select" | "/api/rebuild" | "/api/upload-3mf") => {
+        ("POST", "/api/select" | "/api/rebuild" | "/api/upload" | "/api/upload-3mf") => {
             let status = match post(viewer, path, input, length.unwrap_or(0)) {
                 Ok(data) => {
                     body = data;
@@ -810,6 +820,30 @@ mod tests {
         assert_eq!(failed["ok"], false);
         assert!(failed["error"].is_string());
         assert_eq!(failed["state"]["mesh"], state["mesh"]);
+        Ok(())
+    }
+
+    #[test]
+    fn glb_project_and_upload_use_z_up() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        manifest::init(dir.path(), false)?;
+        let path = dir.path().join("cub3d.toml");
+        let mut p = ProjectManifest::load(&path)?;
+        p.project.profile = "game".into();
+        p.outputs.mesh = "cube.glb".into();
+        fs::write(path, toml::to_string(&p)?)?;
+        let bytes = crate::glb::tests::cube();
+        fs::write(dir.path().join(p.outputs.mesh), &bytes)?;
+        let server = start_server(dir.path(), None, 0, false)?;
+        let state = json(&server, "/api/state")?;
+        let uploaded = send(&server, "/api/upload", &bytes, 200)?;
+        assert_eq!(uploaded["mesh"], state["mesh"]);
+        assert_eq!(uploaded["mesh"]["unit"], "meter");
+        assert_eq!(
+            uploaded["mesh"]["vertices"][6],
+            serde_json::json!([0., -1., 1.])
+        );
+        assert_eq!(send(&server, "/api/upload", b"glTF", 400)?["ok"], false);
         Ok(())
     }
 }

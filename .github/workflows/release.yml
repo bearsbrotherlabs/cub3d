@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            extension: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            extension: zip
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.sha }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
+      - run: cargo test --bins
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          tar -czf "cub3d-$TAG-$TARGET.tar.gz" README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.txt \
+            -C "target/$TARGET/release" cub3d
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -LiteralPath "target/$env:TARGET/release/cub3d.exe", "Launch-Cub3D.bat", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.txt" -DestinationPath "cub3d-$env:TAG-$env:TARGET.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cub3d-${{ matrix.target }}
+          path: cub3d-${{ env.TAG }}-${{ matrix.target }}.${{ matrix.extension }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cub3d-*
+          merge-multiple: true
+      - name: Publish archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          linux="cub3d-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+          windows="cub3d-$TAG-x86_64-pc-windows-msvc.zip"
+          sha256sum "$linux" "$windows" > SHA256SUMS.txt
+          gh release create "$TAG" "$linux" "$windows" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag

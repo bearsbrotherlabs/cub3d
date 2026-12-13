@@ -48,7 +48,23 @@ pub struct ProjectManifest {
     pub project: Project,
     pub source: Source,
     pub outputs: Outputs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
     pub verify: Verify,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Condition {
+    #[serde(default = "default_hullyeah")]
+    pub backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline: Option<String>,
+}
+
+fn default_hullyeah() -> String {
+    "hullyeah".into()
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -73,7 +89,21 @@ pub struct Outputs {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Verify {
-    pub bbox_mm: Measurement<[f64; 3]>,
+    #[serde(default)]
+    pub bbox_mm: Option<Measurement<[f64; 3]>>,
+    #[serde(default)]
+    pub bbox_m: Option<Measurement<[f64; 3]>>,
+    #[serde(default)]
+    pub max_vertices: Option<usize>,
+    #[serde(default)]
+    pub allow_open_edges: Option<bool>,
+    #[serde(default)]
+    pub require_normals: Option<bool>,
+    #[serde(default)]
+    pub require_uvs: Option<bool>,
+    #[serde(default)]
+    pub uv_bounds_0_1: Option<bool>,
+
     pub expected_genus: Option<i64>,
     pub centroid_mm: Option<Measurement<[f64; 3]>>,
     pub volume_mm3: Option<Measurement<f64>>,
@@ -93,6 +123,9 @@ pub struct Measurement<T> {
 }
 
 impl ProjectManifest {
+    pub fn is_game(&self) -> bool {
+        self.project.profile == "game"
+    }
     pub fn load(path: &Path) -> Result<Self> {
         let text =
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -109,15 +142,45 @@ impl ProjectManifest {
             self.schema_version
         );
         ensure!(
-            self.project.profile == "mesh_basic",
-            "unsupported profile '{}', expected mesh_basic",
+            self.is_game() || self.project.profile == "mesh_basic",
+            "unsupported profile '{}', expected mesh_basic or game",
             self.project.profile
         );
         ensure!(
-            self.project.units == "mm",
-            "unsupported units '{}', expected mm",
-            self.project.units
+            self.project.units == "mm" || (self.is_game() && self.project.units == "m"),
+            "unsupported units '{}' for {}",
+            self.project.units,
+            self.project.profile
         );
+        let format = crate::mesh::format(&self.outputs.mesh)?;
+        if let Some(cond) = &self.condition {
+            ensure!(
+                cond.backend == "hullyeah",
+                "condition.backend must be hullyeah"
+            );
+            ensure!(
+                cond.script
+                    .as_ref()
+                    .is_none_or(|p| !p.as_os_str().is_empty()),
+                "condition.script cannot be empty"
+            );
+            ensure!(
+                cond.script.is_some() || cond.inline.as_ref().is_some_and(|s| !s.trim().is_empty()),
+                "condition requires a script or non-empty inline code"
+            );
+            ensure!(
+                format == "glb",
+                "Hullyeah conditioning requires a .glb output"
+            );
+        }
+        if !self.is_game() {
+            ensure!(format == "3mf", "mesh_basic outputs.mesh must end in .3mf");
+            ensure!(
+                self.verify.bbox_mm.is_some(),
+                "mesh_basic requires verify.bbox_mm"
+            );
+            ensure!(self.verify.bbox_m.is_none(), "bbox_m requires game profile");
+        }
         for path in &self.outputs.passthrough {
             ensure!(
                 matches!(
@@ -136,6 +199,10 @@ impl ProjectManifest {
 pub struct Lockfile {
     pub sculta_repo: String,
     pub sculta_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_commit: Option<String>,
     pub rust_toolchain: String,
 }
 
@@ -144,6 +211,8 @@ impl Lockfile {
         Self {
             sculta_repo: REPO.into(),
             sculta_commit: REV.into(),
+            hullyeah_repo: None,
+            hullyeah_commit: None,
             rust_toolchain: TOOLCHAIN.into(),
         }
     }
@@ -161,14 +230,28 @@ pub struct BuildManifest {
     pub input_sha256: String,
     pub mesh_sha256: Option<String>,
     pub preview_sha256: Option<String>,
+    #[serde(default)]
+    pub passthrough_sha256: std::collections::BTreeMap<String, String>,
     pub sculta_binary: PathBuf,
     pub sculta_version: String,
     pub sculta_binary_sha256: String,
     pub sculta_commit: String,
     /// Executable and arguments in invocation order.
     pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_input_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_binary: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_binary_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hullyeah_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_command: Option<Vec<String>>,
     pub artifacts: Outputs,
-    /// Identify the preview as Sculta's source-scene rendering, independent of mesh checks.
+    /// Identify the backend that rendered the preview.
     pub preview_provenance: String,
 }
 
@@ -211,17 +294,25 @@ pub fn init(dir: &Path, force: bool) -> Result<()> {
 }
 
 pub(crate) fn find_sculta() -> Result<PathBuf> {
-    if let Some(value) = env::var_os("CUB3D_SCULTA_BIN") {
+    find_backend("sculta", "CUB3D_SCULTA_BIN")
+}
+
+pub(crate) fn find_hullyeah() -> Result<PathBuf> {
+    find_backend("hullyeah", "CUB3D_HULLYEAH_BIN")
+}
+
+fn find_backend(name: &str, variable: &str) -> Result<PathBuf> {
+    if let Some(value) = env::var_os(variable) {
         let path = PathBuf::from(value);
         ensure!(
             path.is_file(),
-            "CUB3D_SCULTA_BIN is not a file: {}",
+            "{variable} is not a file: {}",
             path.display()
         );
         return Ok(path);
     }
 
-    let exe = format!("sculta{}", env::consts::EXE_SUFFIX);
+    let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
     if let Some(paths) = env::var_os("PATH") {
         for dir in env::split_paths(&paths) {
             let path = dir.join(&exe);
@@ -244,21 +335,29 @@ pub(crate) fn find_sculta() -> Result<PathBuf> {
             return Ok(path);
         }
     }
-    bail!("sculta missing from PATH and no CUB3D_SCULTA_BIN set")
+    bail!("{name} missing from PATH and no {variable} set")
 }
 
-fn check_lock(path: &Path, update: bool) -> Result<()> {
-    let pinned = Lockfile::pinned();
+fn check_lock(path: &Path, update: bool, conditioned: bool) -> Result<()> {
+    use crate::hullyeah;
+    let mut pinned = Lockfile::pinned();
+    if update && conditioned {
+        pinned.hullyeah_repo = Some(hullyeah::REPO.into());
+        pinned.hullyeah_commit = Some(hullyeah::REV.into());
+    }
     if update {
         fs::write(path, toml::to_string_pretty(&pinned)?)
             .with_context(|| format!("cannot write {}", path.display()))?;
         println!("Updated {}", path.display());
     } else if path.try_exists()? {
         let lock = Lockfile::load(path)?;
+        // Legacy locks inherit the supported Hullyeah pin.
+        pinned.hullyeah_repo = lock.hullyeah_repo.as_ref().map(|_| hullyeah::REPO.into());
+        pinned.hullyeah_commit = lock.hullyeah_commit.as_ref().map(|_| hullyeah::REV.into());
         ensure!(
             lock == pinned,
-            "{} differs from the supported pins ({REPO} @ {REV}, Rust {TOOLCHAIN}). Use --update-lock to replace it.",
-            path.display()
+            "{} differs from the supported pins ({REPO} @ {REV}, Rust {TOOLCHAIN}, Hullyeah {}). Use --update-lock to replace it.",
+            path.display(), hullyeah::REV
         );
         println!(
             "{} matches Sculta {REV} and Rust {TOOLCHAIN}",
@@ -274,17 +373,36 @@ fn check_lock(path: &Path, update: bool) -> Result<()> {
 }
 
 pub(crate) fn sculta_version(bin: &Path) -> Result<String> {
+    backend_version(bin, "sculta")
+}
+
+pub(crate) fn hullyeah_version(bin: &Path) -> Result<String> {
+    backend_version(bin, "hullyeah")
+}
+
+fn backend_version(bin: &Path, name: &str) -> Result<String> {
     let output = Command::new(bin)
         .arg("--version")
         .output()
         .with_context(|| format!("cannot run {} --version", bin.display()))?;
     ensure!(
         output.status.success(),
-        "sculta --version failed ({}): {}",
+        "{name} --version failed ({}): {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+pub(crate) fn command_args(cmd: &Command) -> Result<Vec<String>> {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|arg| {
+            arg.to_str()
+                .context("cannot record non-UTF-8 command argument")
+                .map(str::to_owned)
+        })
+        .collect::<Result<Vec<_>>>()
 }
 
 pub(crate) fn sha256(path: &Path) -> Result<String> {
@@ -315,14 +433,16 @@ pub fn doctor(manifest: Option<&Path>, update_lock: bool) -> Result<()> {
 
     let path = manifest.unwrap_or_else(|| Path::new("cub3d.toml"));
     let lock = path.with_file_name("cub3d.lock");
-    if manifest.is_some() || path.try_exists()? {
-        ProjectManifest::load(path)?;
+    let has_project = manifest.is_some() || path.try_exists()?;
+    let conditioned = has_project && ProjectManifest::load(path)?.condition.is_some();
+    crate::hullyeah::doctor(conditioned)?;
+    if has_project {
         println!("Validated {}", path.display());
     } else if !update_lock && !lock.try_exists()? {
         println!("No Cub3D project in current directory; run `cub3d init` to scaffold one.");
         return Ok(());
     }
-    check_lock(&lock, update_lock)
+    check_lock(&lock, update_lock, conditioned)
 }
 
 #[cfg(test)]
@@ -334,7 +454,10 @@ mod tests {
     fn starter_round_trip() -> Result<()> {
         let project: ProjectManifest = toml::from_str(STARTER)?;
         project.validate()?;
-        assert_eq!(project.verify.bbox_mm.target, [40.0, 25.0, 15.0]);
+        assert_eq!(
+            project.verify.bbox_mm.as_ref().unwrap().target,
+            [40.0, 25.0, 15.0]
+        );
         let encoded = toml::to_string_pretty(&project)?;
         assert_eq!(toml::from_str::<ProjectManifest>(&encoded)?, project);
         Ok(())
@@ -380,6 +503,24 @@ mod tests {
     }
 
     #[test]
+    fn condition_validation() -> Result<()> {
+        let mut p: ProjectManifest = toml::from_str(&format!("{STARTER}\n[condition]"))?;
+        p.project.profile = "game".into();
+        p.outputs.mesh = "part.glb".into();
+        assert!(p.validate().is_err());
+        let c = p.condition.as_mut().unwrap();
+        assert_eq!(c.backend, "hullyeah");
+        c.inline = Some("  ".into());
+        assert!(p.validate().is_err());
+        p.condition.as_mut().unwrap().script = Some("part.hull".into());
+        p.validate()?;
+        p.condition.as_mut().unwrap().backend = "other".into();
+        assert!(p.validate().is_err());
+        p.condition = Some(toml::from_str("inline = 'fix_normals()'")?);
+        p.validate()
+    }
+
+    #[test]
     fn lock_round_trip() -> Result<()> {
         let lock = Lockfile::pinned();
         let encoded = toml::to_string_pretty(&lock)?;
@@ -391,13 +532,33 @@ mod tests {
     fn lock_update_is_explicit() -> Result<()> {
         let dir = tempdir()?;
         let path = dir.path().join("cub3d.lock");
-        check_lock(&path, false)?;
+        check_lock(&path, false, false)?;
         assert!(!path.exists());
         let mut old = Lockfile::pinned();
         old.rust_toolchain = "1.80.0".into();
         fs::write(&path, toml::to_string(&old)?)?;
-        assert!(check_lock(&path, false).is_err());
-        check_lock(&path, true)?;
-        check_lock(&path, false)
+        assert!(check_lock(&path, false, false).is_err());
+        check_lock(&path, true, false)?;
+        check_lock(&path, false, false)
+    }
+
+    #[test]
+    fn profile_constraints_and_game_defaults() -> Result<()> {
+        let mut p: ProjectManifest = toml::from_str(STARTER)?;
+        p.outputs.mesh = "out/asset.GLB".into();
+        assert!(p.validate().is_err());
+        p.outputs.mesh = "out/asset.3mf".into();
+        p.verify.bbox_mm = None;
+        assert!(p.validate().is_err());
+        let minimal = STARTER
+            .split_once("[verify]")
+            .unwrap()
+            .0
+            .replace("mesh_basic", "game");
+        let game: ProjectManifest = toml::from_str(&format!("{minimal}[verify]"))?;
+        game.validate()?;
+        assert_eq!(game.verify.allow_open_edges, None);
+        assert_eq!(game.verify.bbox_mm, None);
+        Ok(())
     }
 }

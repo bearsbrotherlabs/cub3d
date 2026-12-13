@@ -13,6 +13,12 @@ pub struct MeshStats {
     pub bbox_min_mm: Option<[f64; 3]>,
     pub bbox_max_mm: Option<[f64; 3]>,
     pub bbox_size_mm: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bbox_min_m: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bbox_max_m: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bbox_size_m: Option<[f64; 3]>,
     pub volume_mm3: Option<f64>,
     pub centroid_mm: Option<[f64; 3]>,
     pub shell_genera: Vec<Option<i64>>,
@@ -24,6 +30,49 @@ pub struct MeshStats {
     pub inconsistent_winding_edges: usize,
     pub degenerate_triangles: usize,
     pub nan_vertices: usize,
+}
+
+pub fn meter_bounds(dims: [f64; 3]) -> String {
+    let [x, y, z] = dims.map(|v| {
+        if v != 0. && !(1e-5..1e6).contains(&v) {
+            return format!("{v:.5e}");
+        }
+        format!("{:.6}", v)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    });
+    format!("{x} x {y} x {z} m")
+}
+
+impl fmt::Display for MeshStats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "{} vertices, {} triangles, {} shell{}, unit {}",
+            self.vertices,
+            self.triangles,
+            self.components,
+            if self.components == 1 { "" } else { "s" },
+            self.unit
+        )?;
+        if let Some([x, y, z]) = self.bbox_size_mm {
+            writeln!(f, "Bounds {x} x {y} x {z} mm")?;
+        }
+        if let Some(size) = self.bbox_size_m {
+            writeln!(f, "Bounds {}", meter_bounds(size))?;
+        }
+        if let Some(volume) = self.volume_mm3 {
+            writeln!(f, "Signed volume {volume} mm^3")?;
+        }
+        if let Some([x, y, z]) = self.centroid_mm {
+            writeln!(f, "Centroid ({x}, {y}, {z}) mm")?;
+        }
+        if let Some(genus) = self.total_genus {
+            writeln!(f, "Total genus {genus}")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -51,12 +100,20 @@ impl VerificationReport {
     pub fn new(project: &ProjectManifest) -> Self {
         Self {
             status: "pass",
-            profile: "mesh_basic",
+            profile: if project.is_game() {
+                "game"
+            } else {
+                "mesh_basic"
+            },
             artifact: project.outputs.mesh.clone(),
             preview: None,
             stats: None,
             failures: Vec::new(),
-            scope_note: "mesh_basic checks units, bounding box, edge incidence, closure and winding, shell genus and signed volume, and centroid. It does not perform full self-intersection testing or CAD B-rep verification.",
+            scope_note: if project.is_game() {
+                "game checks static triangles, finite positions, configured budgets, bounds, edge rules and requested vertex attributes. Materials, skinning and animation are not evaluated."
+            } else {
+                "mesh_basic checks units, bounding box, edge incidence, closure and winding, shell genus and signed volume, and centroid. It does not perform full self-intersection testing or CAD B-rep verification."
+            },
         }
     }
 
@@ -89,23 +146,7 @@ impl fmt::Display for VerificationReport {
             self.artifact.display()
         )?;
         if let Some(s) = &self.stats {
-            writeln!(
-                f,
-                "{} vertices, {} triangles, {} shells, unit {}",
-                s.vertices, s.triangles, s.components, s.unit
-            )?;
-            if let Some([x, y, z]) = s.bbox_size_mm {
-                writeln!(f, "Bounds {x} x {y} x {z} mm")?;
-            }
-            if let Some(volume) = s.volume_mm3 {
-                writeln!(f, "Signed volume {volume} mm^3")?;
-            }
-            if let Some([x, y, z]) = s.centroid_mm {
-                writeln!(f, "Centroid ({x}, {y}, {z}) mm")?;
-            }
-            if let Some(genus) = s.total_genus {
-                writeln!(f, "Total genus {genus}")?;
-            }
+            write!(f, "{s}")?;
         }
         for failure in &self.failures {
             write!(

@@ -1,7 +1,12 @@
 mod diagnostics;
+mod glb;
+mod hullyeah;
+mod inspect;
 mod manifest;
 mod mesh;
 mod sculta;
+mod sheet;
+mod stats;
 mod verify;
 mod viewer;
 
@@ -26,7 +31,7 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Check the Sculta installation and project pins.
+    /// Check backend installations and project pins.
     Doctor {
         /// Validate this project (defaults to cub3d.toml when present).
         #[arg(long, value_name = "path")]
@@ -35,10 +40,33 @@ enum Command {
         #[arg(long)]
         update_lock: bool,
     },
-    /// Build the project artifacts with Sculta.
+    /// Build the project artifacts with Sculta and optional Hullyeah conditioning.
     Build {
         #[arg(long, value_name = "path")]
         manifest: Option<PathBuf>,
+        /// Run all stages even if all artifacts are up to date.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show statistics for a 3MF or GLB mesh without a project.
+    Inspect {
+        #[arg(value_name = "path")]
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Render four orthographic views of a 3MF or GLB mesh to a PNG.
+    Sheet {
+        #[arg(value_name = "path")]
+        path: PathBuf,
+        #[arg(long, value_name = "png")]
+        out: PathBuf,
+        /// Width and height in pixels (256 to 4096).
+        #[arg(long, value_name = "px", default_value_t = 1024, value_parser = clap::value_parser!(u32).range(256..=4096))]
+        size: u32,
+        /// Overlay visible triangle edges.
+        #[arg(long)]
+        wireframe: bool,
     },
     /// Verify the built mesh and write out/verification.json.
     Verify {
@@ -70,15 +98,33 @@ fn main() -> Result<()> {
             manifest,
             update_lock,
         } => manifest::doctor(manifest.as_deref(), update_lock),
-        Command::Build { manifest } => {
-            let outputs = sculta::build(manifest.as_deref())?;
+        Command::Inspect { path, json } => {
+            println!("{}", inspect::inspect(&path, json)?);
+            Ok(())
+        }
+        Command::Sheet {
+            path,
+            out,
+            size,
+            wireframe,
+        } => sheet::write(&path, &out, size, wireframe),
+        Command::Build { manifest, force } => {
+            let sculta::BuildResult { outputs, cached } =
+                sculta::build(manifest.as_deref(), force)?;
+            let status = if cached {
+                "Up to date (cached):"
+            } else {
+                "Built"
+            };
             println!(
-                "Built {} and {}",
+                "{status} {} and {}",
                 outputs.mesh.display(),
                 outputs.preview.display()
             );
-            for path in outputs.passthrough {
-                println!("Exported {} (unverified)", path.display());
+            if !cached {
+                for path in outputs.passthrough {
+                    println!("Exported {} (unverified)", path.display());
+                }
             }
             Ok(())
         }

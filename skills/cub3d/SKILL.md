@@ -1,16 +1,13 @@
 ---
 name: cub3d
-description: Build, view and verify single mechanical parts from Sculta recipes in Cub3D projects.
+description: Build and verify Sculta recipes as mechanical 3MF parts or GLB game assets, then inspect the exported geometry.
 ---
 
-1. Run `cub3d doctor`. Resolve any Sculta version or lock mismatch before building.
-2. For a new project, run `cub3d init` in its directory. Preserve existing project files.
-3. Edit `src/part.pipe` in millimeters. Use `sculta spec` for syntax. Prefix temporary helpers and cutters with `_` (e.g. `_cut = ...`) so only one part is exported. Set XYZ spans, volume and tolerances in `cub3d.toml` from the design requirements. For holes, slots or symmetric walls, set `expected_genus` (through-hole count) and `centroid_mm`.
-4. Run `cub3d build`. Stop on build errors because earlier outputs may remain.
-5. Run `cub3d verify --json`. Read `status`, `stats` and `failures` in stdout or `out/verification.json`, including on nonzero exit.
-6. Compare Sculta's `out/preview.png` with the exported mesh in `cub3d view`. The offline viewer reloads on rebuild. Click the pill for failures. Use Cut to inspect walls.
-7. Fix, rebuild and re-verify until status is `pass` and geometry matches the design.
-
-For captures, run `cub3d view --no-open --port 0`. Append `/?view=iso&hud=none` to the printed URL. Views include iso, front, right, top, back, left and bottom. Add `&axis=z&section=0.5` for a midplane cut. Wait for `html[data-cub3d-ready="true"]`, then use `window.cub3dViewer.setView(name)` and `window.cub3dViewer.capturePng()`.
-
-`mesh_basic` checks units, bounding box, edge closure and winding, components and per-shell signed volume. It does not perform full self-intersection testing or CAD B-rep verification.
+1. Run `cub3d init --dir my-part` for a new project and enter it. Preserve existing projects. Run `cub3d doctor` there and resolve backend or pin mismatches.
+2. Edit `src/part.pipe` in millimeters. Check `sculta spec` for syntax. Prefix cutters and helpers with `_` so only one part is exported. Derive targets and tolerances in `cub3d.toml` from the design.
+   - For 3MF keep `profile = "mesh_basic"`. Set `bbox_mm`, `volume_mm3`, and, when relevant, `expected_genus` for through-holes and `centroid_mm` for symmetry.
+   - For games set `profile = "game"` in `[project]` and `mesh = "out/part.glb"` in `[outputs]`. Replace mechanical checks with Y-up `bbox_m` in meters, `max_triangles` and required attributes.
+   - Optional GLB conditioning requires separately installed Hullyeah. Add `[condition]` with `backend = "hullyeah"` and `inline = "fix_normals() | uv_pack(angle=45, margin=0.01)"`. Check `require_normals`, `require_uvs` and `uv_bounds_0_1` under `[verify]`.
+3. Run `cub3d build`. Use `--force` to bypass the content-addressed cache. On failure stop and fix the cause. Older outputs may remain.
+4. Run `cub3d verify --json`. Read `status`, `stats` and `failures` even on nonzero exit. The report is saved to `out/verification.json`.
+5. Review the actual export with `cub3d inspect out/part.3mf --json` and `cub3d sheet out/part.3mf --out out/sheet.png --wireframe`. Substitute the configured GLB path for games. Use `cub3d view` and **Cut** to inspect walls and holes. Rebuild and verify after edits until status is `pass` and the geometry matches the design.

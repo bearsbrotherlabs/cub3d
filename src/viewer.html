@@ -131,6 +131,8 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   <button id="rebuild" title="Build and verify this part" hidden>
     <svg width="14" height="14" viewBox="0 0 16 16"><path d="M14 7a6 6 0 1 0-1 4M14 2v5H9"/></svg>Rebuild
   </button>
+  <button id="openFile" title="Open a .3mf or .glb file up to 32 MB">Open</button>
+  <input type="file" id="file" accept=".3mf,.glb" hidden>
   <button id="projectBack" hidden>Back to project</button>
 </div>
 <div class="hud glass" id="parts" role="listbox" aria-label="Part Picker" hidden></div>
@@ -154,7 +156,7 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   <div class="group" id="views"></div>
   <div class="group" id="tools"></div>
 </nav>
-<div class="hud" id="dropzone" hidden>Drop a .3mf file to inspect</div>
+<div class="hud" id="dropzone" hidden>Drop a .3mf or .glb file to inspect</div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -708,7 +710,7 @@ canvas.ondblclick = fit;
 window.addEventListener('resize',render);
 
 function displayUnit(mesh) {
-  return mesh.unit==='millimeter' ? 'mm' : mesh.unit;
+  return mesh.unit==='millimeter' ? 'mm' : mesh.unit==='meter' ? 'm' : mesh.unit;
 }
 function element(parent,tag,text) {
   const el = document.createElement(tag);
@@ -726,7 +728,7 @@ function showValue(value) {
 function rows(parent,data) {
   const list = element(parent,'dl');
   for (const [key,value] of Object.entries(data)) {
-    const label = key.replace(/_mm3$/,' (mm³)').replace(/_mm$/,' (mm)').replaceAll('_',' ');
+    const label = key.replace(/_mm3$/,' (mm³)').replace(/_mm$/,' (mm)').replace(/_m$/,' (m)').replaceAll('_',' ');
     element(list,'dt',label[0].toUpperCase()+label.slice(1));
     const cell = element(list,'dd',showValue(value));
     cell.title = JSON.stringify(value) ?? '';
@@ -809,7 +811,7 @@ function applyState(next) {
     const missing = next.mesh_error?.startsWith('cannot open');
     const reason = next.build_error || (missing ? '' : next.mesh_error);
     message(next.build_error ? 'Build failed' : missing ? 'Waiting for a mesh' : 'Unable to read mesh',
-      [reason,'Choose Rebuild to build the part or drop a .3mf file here.'].filter(Boolean).join(' '));
+      [reason,'Choose Rebuild to build the part or drop a .3mf or .glb file here.'].filter(Boolean).join(' '));
   }
   inspector(next);
   if (switched && !geometry) {
@@ -865,15 +867,22 @@ window.ondragleave = e => { if (!e.relatedTarget) $('dropzone').hidden = true; }
 window.ondrop = e => {
   e.preventDefault();
   $('dropzone').hidden = true;
-  const file = e.dataTransfer.files[0];
+  uploadFile(e.dataTransfer.files[0]);
+};
+$('openFile').onclick = ()=>$('file').click();
+$('file').onchange = e=>{
+  uploadFile(e.target.files[0]);
+  e.target.value = '';
+};
+function uploadFile(file) {
   showDrawer(false);
-  if (!file?.name.toLowerCase().endsWith('.3mf') || file.size>32*1024*1024)
-    return notice('Choose a .3mf file up to 32 MB.');
+  if (!file || !/\.(3mf|glb)$/i.test(file.name) || !file.size || file.size>32*1024*1024)
+    return notice('Choose a .3mf or .glb file up to 32 MB.');
   action(async()=>{
-    const {mesh} = await request('upload-3mf',{method:'POST',body:file});
+    const {mesh} = await request('upload',{method:'POST',body:file});
     return {mesh,upload:true,project_name:file.name,profile:'Local file',units:displayUnit(mesh)};
   });
-};
+}
 async function refresh() {
   if (busy || polling || state?.upload) return;
   polling = true;

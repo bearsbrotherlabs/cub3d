@@ -1,29 +1,24 @@
 use crate::mesh;
 use anyhow::{ensure, Context, Result};
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::Path,
-};
+use std::{fs, path::Path};
 
 use serde_json::{json, Value};
 
 use crate::{
-    diagnostics::{MeshStats, VerificationReport},
+    diagnostics::VerificationReport,
     manifest::{sha256, BuildManifest, ProjectManifest},
     mesh::Mesh,
+    stats::mesh_stats,
 };
-
-type Point = [f64; 3];
 
 pub fn verify_project(path: &Path, json: bool) -> Result<()> {
     let project = ProjectManifest::load(path)?;
     let root = path.parent().context("manifest has no parent")?;
-    let mut report = match mesh::load_3mf(&root.join(&project.outputs.mesh)) {
-        Ok(mesh) => verify_mesh(&project, &mesh),
+    let mut report = match mesh::load(&root.join(&project.outputs.mesh)) {
+        Ok((mesh, glb)) => verify_mesh(&project, &mesh, glb.as_ref()),
         Err(err) => {
             let mut report = VerificationReport::new(&project);
-            report.fail("3mf", "single indexed mesh with explicit units", format!("{err:#}"), serde_json::Value::Null,
+            report.fail(mesh::format(&project.outputs.mesh)?, "readable triangle mesh with valid indices", format!("{err:#}"), serde_json::Value::Null,
                 "Run cub3d build to export one mesh with transforms applied and valid vertex indices.");
             report
         }
@@ -64,7 +59,7 @@ pub fn check_provenance(
     let record: BuildManifest = serde_json::from_slice(&fs::read(path)?)?;
     for (artifact, expected, check, suggestion) in [
         (&project.outputs.mesh, record.mesh_sha256, "provenance_mesh_hash",
-         "The mesh (out/part.3mf) does not match out/build-manifest.json and may no longer match out/preview.png. Run cub3d build again."),
+         "The exported mesh does not match out/build-manifest.json and may no longer match out/preview.png. Run cub3d build again."),
         (&project.outputs.preview, record.preview_sha256, "provenance_preview_hash",
          "The preview (out/preview.png) does not match out/build-manifest.json and may show a different mesh. Run cub3d build again."),
     ] {
@@ -80,116 +75,6 @@ pub fn check_provenance(
     Ok(())
 }
 
-fn sub(a: Point, b: Point) -> Point {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn cross([x, y, z]: Point, [a, b, c]: Point) -> Point {
-    [y * c - z * b, z * a - x * c, x * b - y * a]
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-struct Edge {
-    first_face: usize,
-    // Directed half-edge counts in ascending and descending index order.
-    directions: [usize; 2],
-}
-
-fn topology(mesh: &Mesh, stats: &mut MeshStats) -> Vec<f64> {
-    let mut edges = HashMap::new();
-    let mut neighbors = vec![Vec::new(); mesh.triangles.len()];
-    for (face, &[a, b, c]) in mesh.triangles.iter().enumerate() {
-        let [p, q, r] = [a, b, c].map(|i| mesh.vertices[i]);
-        let [x, y, z] = cross(sub(q, p), sub(r, p));
-        if a == b || b == c || c == a || x.hypot(y).hypot(z) <= 2e-12 {
-            stats.degenerate_triangles += 1;
-        }
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            let edge = edges.entry((u.min(v), u.max(v))).or_insert(Edge {
-                first_face: face,
-                directions: [0, 0],
-            });
-            edge.directions[usize::from(u > v)] += 1;
-            if edge.first_face != face {
-                neighbors[face].push(edge.first_face);
-                neighbors[edge.first_face].push(face);
-            }
-        }
-    }
-    let mut moment = [0.; 3];
-    let mut total_six_volume = 0.;
-    let mut volumes = Vec::new();
-    let mut seen = vec![false; neighbors.len()];
-    for seed in 0..neighbors.len() {
-        if seen[seed] {
-            continue;
-        }
-        // A local origin reduces cancellation for closed shells far from zero.
-        let origin = mesh.vertices[mesh.triangles[seed][0]];
-        let mut pending = vec![seed];
-        let mut six_volume = 0.;
-        let mut local_moment = [0.; 3];
-        let mut vertices = HashSet::new();
-        let mut face_count = 0i64;
-        let mut edge_count = 0i64;
-        let mut closed = true;
-        while let Some(face) = pending.pop() {
-            if seen[face] {
-                continue;
-            }
-            seen[face] = true;
-            face_count += 1;
-            let [i, j, k] = mesh.triangles[face];
-            vertices.extend([i, j, k]);
-            for (u, v) in [(i, j), (j, k), (k, i)] {
-                // All faces incident to an edge belong to this shell. Count it once.
-                if let Some(edge) = edges.remove(&(u.min(v), u.max(v))) {
-                    edge_count += 1;
-                    let [forward, reverse] = edge.directions;
-                    closed &= forward + reverse == 2;
-                    match forward + reverse {
-                        1 => stats.open_edges += 1,
-                        2 if forward != reverse => stats.inconsistent_winding_edges += 1,
-                        2 => (),
-                        _ => stats.non_manifold_edges += 1,
-                    }
-                }
-            }
-            let [a, b, c] = mesh.triangles[face].map(|i| sub(mesh.vertices[i], origin));
-            let weight = dot(a, cross(b, c));
-            six_volume += weight;
-            for axis in 0..3 {
-                local_moment[axis] += (a[axis] + b[axis] + c[axis]) / 4. * weight;
-            }
-            pending.extend(&neighbors[face]);
-        }
-        let chi = vertices.len() as i64 - edge_count + face_count;
-        stats
-            .shell_genera
-            .push((closed && (2 - chi) % 2 == 0).then_some((2 - chi) / 2));
-        // Translate the signed first moment back to model coordinates.
-        for axis in 0..3 {
-            moment[axis] += local_moment[axis] + origin[axis] * six_volume;
-        }
-        total_six_volume += six_volume;
-        volumes.push(six_volume / 6.);
-    }
-    stats.components = volumes.len();
-    stats.total_genus = stats.shell_genera.iter().copied().sum();
-    if mesh.unit == "millimeter"
-        && stats.nan_vertices == 0
-        && total_six_volume.is_finite()
-        && total_six_volume.abs() / 6. > 1e-12
-    {
-        let centroid = moment.map(|m| m / total_six_volume);
-        stats.centroid_mm = centroid.iter().all(|x| x.is_finite()).then_some(centroid);
-    }
-    volumes
-}
-
 fn within(actual: f64, target: f64, tolerance: f64) -> bool {
     actual.is_finite()
         && target.is_finite()
@@ -197,25 +82,24 @@ fn within(actual: f64, target: f64, tolerance: f64) -> bool {
         && (target - tolerance..=target + tolerance).contains(&actual)
 }
 
-pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport {
+pub fn verify_mesh(
+    project: &ProjectManifest,
+    mesh: &Mesh,
+    glb: Option<&crate::glb::GlbInfo>,
+) -> VerificationReport {
     let mut report = VerificationReport::new(project);
     let spec = &project.verify;
-    let mut stats = MeshStats {
-        unit: mesh.unit.clone(),
-        vertices: mesh.vertices.len(),
-        triangles: mesh.triangles.len(),
-        nan_vertices: mesh
-            .vertices
-            .iter()
-            .filter(|v| v.iter().any(|x| !x.is_finite()))
-            .count(),
-        ..MeshStats::default()
-    };
-    // ProjectManifest::load accepts only mm projects.
-    if mesh.unit != "millimeter" {
+    let stats = mesh_stats(mesh);
+    let game = project.is_game();
+    let open = spec.allow_open_edges.unwrap_or(game);
+    if mesh.unit != "millimeter" && !(game && mesh.unit == "meter") {
         report.fail(
             "unit",
-            "millimeter",
+            if game {
+                "millimeter or meter"
+            } else {
+                "millimeter"
+            },
             mesh.unit.as_str(),
             Value::Null,
             "Re-export the model with --unit mm.",
@@ -241,37 +125,110 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
             );
         }
     }
-    let volumes = topology(mesh, &mut stats);
-    for (check, count, suggestion) in [
+    if let Some(limit) = spec.max_vertices {
+        if stats.vertices > limit {
+            report.fail(
+                "max_vertices",
+                limit,
+                stats.vertices,
+                Value::Null,
+                "Reduce vertex count or simplify the mesh.",
+            );
+        }
+    }
+    for (enabled, check, count, suggestion) in [
         (
+            true,
             "nan_vertices",
             stats.nan_vertices,
             "Remove divisions by zero and non-finite dimensions from the recipe.",
         ),
         (
+            !game,
             "degenerate_triangles",
             stats.degenerate_triangles,
             "Remove duplicate indices and collapsed or collinear faces.",
         ),
         (
+            !open,
             "open_edges",
             stats.open_edges,
             "Cap boundary loops and weld coincident seam vertices.",
         ),
         (
+            !game || !open,
             "non_manifold_edges",
             stats.non_manifold_edges,
             "Remove duplicate faces and union solids sharing an edge.",
         ),
         (
+            !game,
             "inconsistent_winding_edges",
             stats.inconsistent_winding_edges,
             "Orient adjacent faces to traverse each shared edge in opposite directions.",
         ),
     ] {
-        if count > 0 {
+        if enabled && count > 0 {
             report.fail(check, 0, count, 0, suggestion);
         }
+    }
+    // Convert only the comparison, preserving native units in the report.
+    let mm = stats.bbox_size_mm.or_else(|| {
+        stats
+            .bbox_size_m
+            .filter(|_| game)
+            .map(|v| v.map(|x| x * 1000.))
+    });
+    let meters = stats
+        .bbox_size_m
+        .or_else(|| stats.bbox_size_mm.map(|v| v.map(|x| x / 1000.)));
+    for (check, target, size) in [
+        ("bbox_mm", &spec.bbox_mm, mm),
+        ("bbox_m", &spec.bbox_m, meters),
+    ] {
+        if let (Some(bbox), Some(size)) = (target, size) {
+            if (0..3).any(|i| !within(size[i], bbox.target[i], bbox.tolerance[i])) {
+                report.fail(
+                    check,
+                    json!(bbox.target),
+                    json!(size),
+                    json!(bbox.tolerance),
+                    "Check the exported XYZ spans and source units.",
+                );
+            }
+        }
+    }
+    if game {
+        for (check, required, present, hint) in [
+            (
+                "require_normals",
+                spec.require_normals,
+                glb.is_some_and(|g| g.has_normals),
+                "Export NORMAL on every triangle primitive.",
+            ),
+            (
+                "require_uvs",
+                spec.require_uvs,
+                glb.is_some_and(|g| g.has_uvs),
+                "Export TEXCOORD_0 on every triangle primitive.",
+            ),
+        ] {
+            if required == Some(true) && !present {
+                report.fail(check, true, false, Value::Null, hint);
+            }
+        }
+        let outside = glb.map_or(0, |g| g.uv_out_of_bounds);
+        if spec.uv_bounds_0_1 == Some(true) && outside > 0 {
+            report.fail(
+                "uv_bounds_0_1",
+                0,
+                outside,
+                0,
+                "Move UV coordinates into [0, 1].",
+            );
+        }
+        report.stats = Some(stats);
+        return report;
     }
     if stats.components != spec.expected_components {
         report.fail(
@@ -301,14 +258,10 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
             );
         }
     }
-    // Do not label measurements in raw model units as mm or mm^3.
-    if mesh.unit != "millimeter" || stats.nan_vertices > 0 {
+    let Some(total) = stats.volume_mm3 else {
         report.stats = Some(stats);
         return report;
-    }
-    let total: f64 = volumes.iter().sum();
-    stats.volume_mm3 = Some(total);
-    stats.shell_volumes_mm3 = volumes;
+    };
     if stats
         .shell_volumes_mm3
         .iter()
@@ -342,30 +295,6 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
         );
     }
 
-    if !mesh.vertices.is_empty() {
-        let mut min = mesh.vertices[0];
-        let mut max = min;
-        for p in &mesh.vertices {
-            for i in 0..3 {
-                min[i] = min[i].min(p[i]);
-                max[i] = max[i].max(p[i]);
-            }
-        }
-        let size = sub(max, min);
-        stats.bbox_min_mm = Some(min);
-        stats.bbox_max_mm = Some(max);
-        stats.bbox_size_mm = Some(size);
-        let bbox = &spec.bbox_mm;
-        if (0..3).any(|i| !within(size[i], bbox.target[i], bbox.tolerance[i])) {
-            report.fail(
-                "bbox_mm",
-                json!(bbox.target),
-                json!(size),
-                json!(bbox.tolerance),
-                "Adjust the recipe's X, Y and Z spans to match the target dimensions in mm.",
-            );
-        }
-    }
     report.stats = Some(stats);
     report
 }
@@ -373,6 +302,7 @@ pub fn verify_mesh(project: &ProjectManifest, mesh: &Mesh) -> VerificationReport
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::MeshStats;
 
     fn project() -> ProjectManifest {
         toml::from_str(
@@ -430,7 +360,7 @@ mod tests {
     }
 
     fn failed(project: &ProjectManifest, mesh: &Mesh, check: &str) -> MeshStats {
-        let report = verify_mesh(project, mesh);
+        let report = verify_mesh(project, mesh, None);
         assert_eq!(report.status, "fail", "{report}");
         assert!(report.failures.iter().any(|f| f.check == check), "{report}");
         report.stats.unwrap()
@@ -457,13 +387,13 @@ mod tests {
             target: 8.,
             tolerance: 0.,
         });
-        assert_eq!(verify_mesh(&p, &cube()).status, "pass");
+        assert_eq!(verify_mesh(&p, &cube(), None).status, "pass");
         for axis in 0..3 {
             let mut mesh = cube();
             for point in &mut mesh.vertices {
                 point[axis] += 2.;
             }
-            let report = verify_mesh(&p, &mesh);
+            let report = verify_mesh(&p, &mesh, None);
             assert_eq!(report.failures.len(), 1);
             assert_eq!(report.failures[0].check, "centroid_mm");
             let stats = report.stats.unwrap();
@@ -500,23 +430,23 @@ mod tests {
         let mut mesh = cube();
         add_box(&mut mesh, 4., 1., false);
         let mut p = project();
-        p.verify.bbox_mm.target[0] = 5.;
+        p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
         assert_eq!(failed(&p, &mesh, "components").components, 2);
         p.verify.expected_components = 2;
-        assert_eq!(verify_mesh(&p, &mesh).status, "pass");
+        assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
     }
 
     #[test]
     fn centroid_weights_shells_by_signed_volume() {
         let mut mesh = cube();
         add_box(&mut mesh, 4., 1., false);
-        let stats = verify_mesh(&project(), &mesh).stats.unwrap();
+        let stats = verify_mesh(&project(), &mesh, None).stats.unwrap();
         assert_eq!(stats.total_genus, Some(0));
         assert_eq!(stats.centroid_mm, Some([12.5 / 9., 8.5 / 9., 8.5 / 9.]));
 
         let mut mesh = cube();
         add_box(&mut mesh, 4., 2., true);
-        let stats = verify_mesh(&project(), &mesh).stats.unwrap();
+        let stats = verify_mesh(&project(), &mesh, None).stats.unwrap();
         assert_eq!(stats.centroid_mm, None);
     }
 
@@ -526,7 +456,7 @@ mod tests {
         add_box(&mut mesh, 4., 1., true);
         let mut p = project();
         p.verify.expected_components = 2;
-        p.verify.bbox_mm.target[0] = 5.;
+        p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
         let stats = failed(&p, &mesh, "shell_volumes_mm3");
         assert_eq!(stats.shell_volumes_mm3, [8., -1.]);
         assert_eq!(stats.volume_mm3, Some(7.));
@@ -535,12 +465,13 @@ mod tests {
     #[test]
     fn per_axis_tolerance() {
         let mut p = project();
-        p.verify.bbox_mm.target = [2.05, 2.15, 2.25];
+        p.verify.bbox_mm.as_mut().unwrap().target = [2.05, 2.15, 2.25];
         let mesh = cube();
-        assert_eq!(verify_mesh(&p, &mesh).status, "pass");
+        assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
         for i in 0..3 {
             let mut bad = project();
-            bad.verify.bbox_mm.target[i] += bad.verify.bbox_mm.tolerance[i] + 0.01;
+            let bbox = bad.verify.bbox_mm.as_mut().unwrap();
+            bbox.target[i] += bbox.tolerance[i] + 0.01;
             failed(&bad, &mesh, "bbox_mm");
         }
     }
@@ -601,8 +532,89 @@ mod tests {
             target: 9.,
             tolerance: 1.,
         });
-        assert_eq!(verify_mesh(&p, &mesh).status, "pass");
+        assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
         p.verify.volume_mm3.as_mut().unwrap().target = 10.;
         failed(&p, &mesh, "volume_mm3");
+    }
+
+    fn game() -> ProjectManifest {
+        toml::from_str(
+            r#"
+            schema_version="0.1"
+            project={name="cube",profile="game",units="m"}
+            source={entry="part.pipe"}
+            outputs={mesh="out/cube.glb",preview="out/preview.png"}
+            [verify]
+            bbox_m={target=[1.0,1.0,1.0],tolerance=[0.0,0.0,0.0]}
+            require_normals=true
+            require_uvs=true
+            uv_bounds_0_1=true
+            max_vertices=8
+            max_triangles=12
+        "#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn game_open_edges_and_native_bounds() -> Result<()> {
+        let mut p = game();
+        p.validate()?;
+        let mut g = crate::glb::parse(&crate::glb::tests::cube())?;
+        g.mesh.triangles.pop();
+        let report = verify_mesh(&p, &g.mesh, Some(&g.info));
+        assert_eq!(report.status, "pass", "{report}");
+        assert_eq!(json!(report)["profile"], "game");
+        let stats = report.stats.unwrap();
+        assert_eq!(stats.open_edges, 3);
+        assert_eq!(stats.bbox_size_m, Some([1.; 3]));
+        assert_eq!(stats.bbox_size_mm, None);
+        p.verify.allow_open_edges = Some(false);
+        let report = verify_mesh(&p, &g.mesh, Some(&g.info));
+        assert_eq!(report.failures[0].check, "open_edges");
+        Ok(())
+    }
+
+    #[test]
+    fn game_attribute_budget_and_bounds_failures() -> Result<()> {
+        let mut p = game();
+        let mut g = crate::glb::parse(&crate::glb::tests::cube())?;
+        p.verify.max_vertices = Some(7);
+        p.verify.max_triangles = Some(11);
+        p.verify.bbox_m.as_mut().unwrap().target[1] = 2.;
+        g.info.has_normals = false;
+        g.info.has_uvs = false;
+        g.info.uv_out_of_bounds = 1;
+        let report = verify_mesh(&p, &g.mesh, Some(&g.info));
+        for check in [
+            "require_normals",
+            "require_uvs",
+            "uv_bounds_0_1",
+            "max_vertices",
+            "max_triangles",
+            "bbox_m",
+        ] {
+            assert!(report.failures.iter().any(|f| f.check == check), "{report}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn game_3mf_and_cross_unit_bounds() {
+        let mut p = project();
+        p.project.profile = "game".into();
+        p.verify.bbox_m = Some(crate::manifest::Measurement {
+            target: [0.002; 3],
+            tolerance: [0.; 3],
+        });
+        assert_eq!(verify_mesh(&p, &cube(), None).status, "pass");
+        let mut mesh = cube();
+        mesh.unit = "meter".into();
+        for x in mesh.vertices.iter_mut().flatten() {
+            *x /= 1000.;
+        }
+        assert_eq!(verify_mesh(&p, &mesh, None).status, "pass");
+        p.verify.bbox_mm.as_mut().unwrap().target[0] = 5.;
+        failed(&p, &mesh, "bbox_mm");
     }
 }

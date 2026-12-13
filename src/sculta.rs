@@ -1,4 +1,8 @@
-use std::{fs, io, path::Path, process::Command};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -48,7 +52,69 @@ fn publish(staged: &Path, destination: &Path) -> Result<()> {
     }
 }
 
-pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
+// Each rename is atomic. Keep copies until the last rename commits the record,
+// so a later I/O error can also roll back earlier replacements.
+fn publish_conditioned(stage: &Path, files: &[(PathBuf, PathBuf)]) -> Result<()> {
+    let mut backups = Vec::new();
+    for (index, (_, destination)) in files.iter().enumerate() {
+        let previous = if destination.try_exists()? {
+            let backup = stage.join(format!("previous-{index}"));
+            fs::copy(destination, &backup)?;
+            Some(backup)
+        } else {
+            None
+        };
+        backups.push(previous);
+    }
+    for (index, (staged, destination)) in files.iter().enumerate() {
+        if let Err(error) = publish(staged, destination) {
+            let mut failures = Vec::new();
+            for ((_, path), backup) in files[..index].iter().zip(&backups).rev() {
+                let restored = match backup {
+                    Some(old) => publish(old, path),
+                    None => fs::remove_file(path).map_err(Into::into),
+                };
+                if let Err(err) = restored {
+                    failures.push(format!("cannot restore {}: {err}", path.display()));
+                }
+            }
+            bail!(
+                "cannot publish {}: {error} {}",
+                destination.display(),
+                failures.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct BuildResult {
+    pub outputs: Outputs,
+    pub cached: bool,
+}
+
+fn outputs_match(root: &Path, outputs: &Outputs, record: &BuildManifest) -> bool {
+    let matches = |path: &Path, expected: Option<&String>| {
+        let file = root.join(path);
+        expected.is_some_and(|hash| {
+            file.is_file() && manifest::sha256(&file).is_ok_and(|actual| actual == *hash)
+        })
+    };
+    record.passthrough_sha256.len() == outputs.passthrough.len()
+        && matches(&outputs.mesh, record.mesh_sha256.as_ref())
+        && matches(&outputs.preview, record.preview_sha256.as_ref())
+        && outputs.passthrough.iter().all(|path| {
+            matches(
+                path,
+                record
+                    .passthrough_sha256
+                    .get(path.to_string_lossy().as_ref()),
+            )
+        })
+}
+
+pub fn build(manifest: Option<&Path>, force: bool) -> Result<BuildResult> {
     let path = std::path::absolute(manifest.unwrap_or(Path::new("cub3d.toml")))?;
     let project = ProjectManifest::load(&path)?;
     let root = path.parent().context("manifest has no parent")?;
@@ -56,10 +122,8 @@ pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
     let outputs = project.outputs;
     let mesh = root.join(&outputs.mesh);
     let preview = root.join(&outputs.preview);
-    ensure!(
-        mesh.extension().is_some_and(|ext| ext == "3mf"),
-        "outputs.mesh must end in .3mf"
-    );
+    let format = crate::mesh::format(&mesh)?;
+    let units = project.project.units.as_str();
     ensure!(
         preview.extension().is_some_and(|ext| ext == "png"),
         "outputs.preview must end in .png"
@@ -78,68 +142,116 @@ pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
         default
     };
     let bin = std::path::absolute(manifest::find_sculta()?)?;
-    let version = manifest::sculta_version(&bin)?;
     let input_sha256 = manifest::sha256(&source)?;
     let sculta_binary_sha256 = manifest::sha256(&bin)?;
 
+    let condition = project
+        .condition
+        .as_ref()
+        .map(|cond| crate::hullyeah::Stage::prepare(root, cond, &pin))
+        .transpose()?;
+    let stage2 = condition.as_ref();
+    let record_path = root.join("out/build-manifest.json");
+    if !force {
+        let previous = fs::read(&record_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<BuildManifest>(&bytes).ok());
+        if previous.is_some_and(|record| {
+            record.input_sha256 == input_sha256
+                && record.sculta_binary_sha256 == sculta_binary_sha256
+                && record.sculta_commit == pin.sculta_commit
+                && record.condition_input_sha256.as_ref() == stage2.map(|c| &c.input_hash)
+                && record.hullyeah_binary_sha256.as_ref() == stage2.map(|c| &c.binary_hash)
+                && record.hullyeah_commit.as_deref() == stage2.map(|c| c.commit)
+                && record
+                    .command
+                    .windows(2)
+                    .any(|pair| pair == ["--unit", units])
+                && record.artifacts == outputs
+                && outputs_match(root, &outputs, &record)
+        }) {
+            return Ok(BuildResult {
+                outputs,
+                cached: true,
+            });
+        }
+    }
+
+    let version = manifest::sculta_version(&bin)?;
     let parent = mesh.parent().context("mesh has no parent")?;
     fs::create_dir_all(parent)?;
     let stage = tempdir_in(parent)?;
-    let staged_mesh = stage.path().join("part.3mf");
+    let staged_mesh = stage.path().join(format!("part.{format}"));
     let staged_preview = stage.path().join("preview.png");
     let mut cmd = Command::new(&bin);
     cmd.args([
-        "eval", "--strict", "--unit", "mm", "--no-fs", "--json", "--out",
-    ])
-    .arg(&staged_mesh)
-    .arg("--render")
-    .arg(&staged_preview)
-    .args(["--view", "quad", "--size", "1200"]);
-
-    let mut files = vec![
-        (staged_mesh.clone(), mesh),
-        (staged_preview.clone(), preview),
-    ];
+        "eval", "--strict", "--unit", units, "--no-fs", "--json", "--out",
+    ]);
+    let intermediate = stage.path().join("stage1.glb");
+    if stage2.is_some() {
+        cmd.arg(&intermediate);
+    } else {
+        cmd.arg(&staged_mesh)
+            .arg("--render")
+            .arg(&staged_preview)
+            .args(["--view", "quad", "--size", "1200"]);
+    }
+    let mut exports = Vec::new();
     for (index, export) in outputs.passthrough.iter().enumerate() {
         let staged = stage
             .path()
             .join(format!("export-{index}"))
             .with_extension(export.extension().context("export has no extension")?);
         cmd.arg("--out").arg(&staged);
-        files.push((staged, root.join(export)));
+        exports.push((staged, root.join(export)));
     }
     cmd.arg(&source);
-    let command = std::iter::once(cmd.get_program())
-        .chain(cmd.get_args())
-        .map(|arg| {
-            arg.to_str()
-                .context("cannot record non-UTF-8 command argument")
-                .map(str::to_owned)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let command = manifest::command_args(&cmd)?;
     let result = cmd
         .output()
         .with_context(|| format!("cannot run {}", bin.display()))?;
     check_result(result.status.success(), &result.stdout, &result.stderr)
         .map_err(|err| anyhow::anyhow!("sculta eval ({}): {err}", result.status))?;
 
+    let condition_command = stage2
+        .map(|c| c.run(&intermediate, &staged_mesh, &staged_preview))
+        .transpose()?;
+    let mut passthrough_sha256 = std::collections::BTreeMap::new();
+    for (path, (staged, _)) in outputs.passthrough.iter().zip(&exports) {
+        passthrough_sha256.insert(
+            path.to_string_lossy().into_owned(),
+            manifest::sha256(staged)?,
+        );
+    }
     let record = BuildManifest {
+        passthrough_sha256,
         input_sha256,
         mesh_sha256: Some(manifest::sha256(&staged_mesh)?),
         preview_sha256: Some(manifest::sha256(&staged_preview)?),
         sculta_binary: bin,
         sculta_version: version,
         sculta_binary_sha256,
-        sculta_commit: pin.sculta_commit,
+        sculta_commit: pin.sculta_commit.clone(),
         command,
+        condition_input_sha256: stage2.map(|c| c.input_hash.clone()),
+        hullyeah_binary: stage2.map(|c| c.bin.clone()),
+        hullyeah_version: stage2.map(|c| c.version.clone()),
+        hullyeah_binary_sha256: stage2.map(|c| c.binary_hash.clone()),
+        hullyeah_commit: stage2.map(|c| c.commit.to_owned()),
+        condition_command,
         artifacts: outputs,
-        preview_provenance:
+        preview_provenance: if stage2.is_some() {
+            "Hullyeah rendered the conditioned mesh before export.".into()
+        } else {
             "Sculta's source-scene preview is a visual aid, not an independent mesh certification."
-                .into(),
+                .into()
+        },
     };
     let staged_record = stage.path().join("build-manifest.json");
     fs::write(&staged_record, serde_json::to_vec_pretty(&record)?)?;
-    files.push((staged_record, root.join("out/build-manifest.json")));
+    let mut files = vec![(staged_mesh, mesh), (staged_preview, preview)];
+    files.extend(exports);
+    files.push((staged_record, record_path));
 
     // Check the whole set before replacing anything. Publish the record last.
     for (staged, destination) in &files {
@@ -155,16 +267,39 @@ pub fn build(manifest: Option<&Path>) -> Result<Outputs> {
         );
         fs::create_dir_all(destination.parent().context("output has no parent")?)?;
     }
-    for (staged, destination) in files {
-        publish(&staged, &destination)
-            .with_context(|| format!("cannot publish {}", destination.display()))?;
+    if stage2.is_some() {
+        publish_conditioned(stage.path(), &files)?;
+    } else {
+        for (staged, destination) in files {
+            publish(&staged, &destination)
+                .with_context(|| format!("cannot publish {}", destination.display()))?;
+        }
     }
-    Ok(record.artifacts)
+    Ok(BuildResult {
+        outputs: record.artifacts,
+        cached: false,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditioned_publish_rolls_back_on_late_io_error() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let stage = tempdir_in(dir.path())?;
+        let files = ["mesh", "preview", "record"]
+            .map(|name| (stage.path().join(name), dir.path().join(name)));
+        fs::write(&files[0].1, "old mesh")?;
+        fs::write(&files[0].0, "new mesh")?;
+        fs::write(&files[1].0, "new preview")?;
+        // Simulate a staged record disappearing after preflight.
+        assert!(publish_conditioned(stage.path(), &files).is_err());
+        assert_eq!(fs::read_to_string(&files[0].1)?, "old mesh");
+        assert!(!files[1].1.exists());
+        Ok(())
+    }
 
     #[test]
     fn single_part() {
@@ -200,6 +335,62 @@ mod tests {
     }
 
     #[test]
+    fn cache_requires_unchanged_inputs_and_all_outputs() -> Result<()> {
+        if manifest::find_sculta().is_err() && std::env::var_os("CUB3D_SCULTA_BIN").is_none() {
+            eprintln!("Skipping Sculta integration test because sculta is unavailable");
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        manifest::init(root, false)?;
+        let path = root.join("cub3d.toml");
+        let mut project = ProjectManifest::load(&path)?;
+        project.outputs.passthrough.push("extra/part.stl".into());
+        fs::write(&path, toml::to_string(&project)?)?;
+        let mesh = root.join(&project.outputs.mesh);
+        let preview = root.join(&project.outputs.preview);
+        let extra = root.join("extra/part.stl");
+        let record = root.join("out/build-manifest.json");
+        let rebuild = |force| build(Some(&path), force);
+        assert!(!rebuild(false)?.cached);
+        let snapshot = || {
+            [&mesh, &preview, &extra, &record]
+                .into_iter()
+                .map(|file| Ok((file.metadata()?.modified()?, fs::read(file)?)))
+                .collect::<io::Result<Vec<_>>>()
+        };
+        let before = snapshot()?;
+        assert!(rebuild(false)?.cached);
+        assert_eq!(snapshot()?, before);
+        assert!(!rebuild(true)?.cached);
+        assert_ne!(fs::read(&record)?, before[3].1); // fresh staging path in command
+
+        fs::write(root.join(project.source.entry), "part = box(12, 13, 14)\n")?;
+        assert!(!rebuild(false)?.cached);
+        assert_ne!(fs::read(&mesh)?, before[0].1);
+        fs::remove_file(&mesh)?;
+        assert!(!rebuild(false)?.cached);
+        assert!(mesh.is_file());
+        for output in [&preview, &extra] {
+            fs::write(output, b"tampered")?;
+            assert!(!rebuild(false)?.cached);
+            assert_ne!(fs::read(output)?, b"tampered");
+        }
+        let mut legacy: Value = serde_json::from_slice(&fs::read(&record)?)?;
+        assert_eq!(
+            legacy["passthrough_sha256"]["extra/part.stl"],
+            manifest::sha256(&extra)?
+        );
+        legacy.as_object_mut().unwrap().remove("passthrough_sha256");
+        fs::write(&record, serde_json::to_vec(&legacy)?)?;
+        assert!(!rebuild(false)?.cached);
+        fs::write(&record, b"bad json")?;
+        assert!(!rebuild(false)?.cached);
+        assert!(rebuild(false)?.cached);
+        Ok(())
+    }
+
+    #[test]
     fn detects_swapped_build_artifacts() -> Result<()> {
         if manifest::find_sculta().is_err() && std::env::var_os("CUB3D_SCULTA_BIN").is_none() {
             eprintln!("Skipping Sculta integration test because sculta is unavailable");
@@ -223,11 +414,11 @@ mod tests {
                 .map(|failure| failure.check)
                 .collect())
         };
-        build(Some(&path))?;
+        build(Some(&path), false)?;
         let old_mesh = fs::read(&mesh)?;
         let old_preview = fs::read(&preview)?;
         fs::write(root.join(&project.source.entry), "part = box(10, 10, 10)\n")?;
-        build(Some(&path))?;
+        build(Some(&path), false)?;
         assert!(checks()?.is_empty());
         fs::write(mesh, old_mesh)?;
         assert_eq!(checks()?, ["provenance_mesh_hash"]);
@@ -238,6 +429,7 @@ mod tests {
         );
         let mut legacy: Value = serde_json::from_slice(&fs::read(&record)?)?;
         let fields = legacy.as_object_mut().unwrap();
+        fields.remove("passthrough_sha256");
         fields.remove("mesh_sha256");
         fields.remove("preview_sha256");
         fs::write(&record, serde_json::to_vec(&legacy)?)?;
@@ -265,7 +457,7 @@ mod tests {
         let mut pin = Lockfile::pinned();
         pin.sculta_commit = "a".repeat(40);
         fs::write(&lock, toml::to_string(&pin)?)?;
-        build(Some(&path))?;
+        build(Some(&path), false)?;
         assert!(mesh.metadata()?.len() > 0);
         assert!(preview.metadata()?.len() > 0);
         let provenance: BuildManifest = serde_json::from_slice(&fs::read(&record)?)?;
@@ -276,7 +468,7 @@ mod tests {
         let mut project = ProjectManifest::load(&path)?;
         project.outputs.passthrough.push("extra/part.stl".into());
         fs::write(&path, toml::to_string(&project)?)?;
-        build(Some(&path))?;
+        build(Some(&path), false)?;
         let provenance: BuildManifest = serde_json::from_slice(&fs::read(&record)?)?;
         assert_eq!(provenance.sculta_commit, Lockfile::pinned().sculta_commit);
         assert_eq!(provenance.artifacts, project.outputs);
@@ -291,13 +483,42 @@ mod tests {
         };
         let previous = snapshot()?;
         fs::write(&source, "part = box(")?;
-        assert!(build(Some(&path)).is_err());
+        assert!(build(Some(&path), false).is_err());
         assert_eq!(snapshot()?, previous);
         fs::write(&source, "a = box(1, 2, 3)\nb = box(4, 5, 6)\n")?;
-        let err = build(Some(&path)).unwrap_err();
+        let err = build(Some(&path), false).unwrap_err();
         assert!(err.to_string().contains("2 parts"), "{err}");
         assert_eq!(snapshot()?, previous);
         assert_eq!(fs::read_dir(root.join("out"))?.count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn game_glb_build_tracks_recipe_units() -> Result<()> {
+        if manifest::find_sculta().is_err() && std::env::var_os("CUB3D_SCULTA_BIN").is_none() {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        manifest::init(root, false)?;
+        let path = root.join("cub3d.toml");
+        let mut p = ProjectManifest::load(&path)?;
+        p.project.profile = "game".into();
+        p.outputs.mesh = "out/part.glb".into();
+        p.verify.bbox_mm = None;
+        p.verify.volume_mm3 = None;
+        p.verify.require_normals = Some(true);
+        for (units, scale) in [("mm", 0.001), ("m", 1.)] {
+            p.project.units = units.into();
+            p.verify.bbox_m = Some(manifest::Measurement {
+                target: [40., 15., 25.].map(|v| v * scale),
+                tolerance: [1e-6; 3],
+            });
+            fs::write(&path, toml::to_string(&p)?)?;
+            assert!(!build(Some(&path), false)?.cached);
+            crate::verify::verify_project(&path, true)?;
+            assert!(build(Some(&path), false)?.cached);
+        }
         Ok(())
     }
 }

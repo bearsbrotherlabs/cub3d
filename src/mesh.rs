@@ -18,10 +18,41 @@ pub struct Mesh {
     pub triangles: Vec<[usize; 3]>,
 }
 
+pub fn format(path: &Path) -> Result<&'static str> {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some(s) if s.eq_ignore_ascii_case("glb") => Ok("glb"),
+        Some(s) if s.eq_ignore_ascii_case("3mf") => Ok("3mf"),
+        _ => bail!("expected .3mf or .glb extension for {}", path.display()),
+    }
+}
+
+pub fn load(path: &Path) -> Result<(Mesh, Option<crate::glb::GlbInfo>)> {
+    if format(path)? == "glb" {
+        let data =
+            std::fs::read(path).with_context(|| format!("cannot open {}", path.display()))?;
+        let glb = crate::glb::parse(&data)?;
+        Ok((glb.mesh, Some(glb.info)))
+    } else {
+        Ok((load_3mf(path)?, None))
+    }
+}
+
+impl Mesh {
+    // Only glTF is Y-up. A meter-based 3MF is still Z-up.
+    pub fn rotate_y_up_to_z_up(&mut self) {
+        for v in &mut self.vertices {
+            let [x, y, z] = *v;
+            *v = [x, -z, y];
+        }
+    }
+}
+
 pub fn load_3mf(path: &Path) -> Result<Mesh> {
-    let mut archive = ZipArchive::new(
-        File::open(path).with_context(|| format!("cannot open {}", path.display()))?,
-    )?;
+    read_3mf(File::open(path).with_context(|| format!("cannot open {}", path.display()))?)
+}
+
+pub fn read_3mf(input: impl std::io::Read + std::io::Seek) -> Result<Mesh> {
+    let mut archive = ZipArchive::new(input)?;
     let entry = "3D/3dmodel.model";
     let name = if archive.index_for_name(entry).is_some() {
         entry

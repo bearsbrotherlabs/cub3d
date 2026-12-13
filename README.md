@@ -1,28 +1,37 @@
 # Cub3D
 
-**Quick Launch (Windows): double-click [`Launch-Cub3D.bat`](Launch-Cub3D.bat)**
+**v0.2 Experimental**
 
-Keep the launcher window open while you explore. It uses the installed Cub3D first, then a local release or debug build, then Cargo. You need a current Cub3D executable or a working Rust setup. Sculta is needed to build parts. You can inspect existing meshes and drop files without it.
+Cub3D builds mechanical parts and game assets from Sculta recipes. It independently checks the exported 3MF or GLB against the design targets in `cub3d.toml`. You can also inspect a mesh or render a PNG sheet without a project or backend.
 
-**v0.1 Experimental**
+## Prebuilt binaries
 
-Cub3D turns a declarative Sculta recipe into a 3MF mechanical part and checks the exported mesh against dimensions and tolerances in `cub3d.toml`. The Rust CLI runs a pinned Sculta executable as a subprocess. That keeps geometry generation upstream, avoids maintaining a fork, and lets Cub3D verify the exported file independently.
+Download the x86-64 Windows ZIP or Linux tarball and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/bearsbrotherlabs/cub3d/releases). Compare the archive's SHA-256 with its entry using PowerShell's `Get-FileHash` or Linux's `sha256sum`, then extract it. Add the extracted directory to PATH to run `cub3d` anywhere.
 
-## Quickstart for Windows and Linux
+**Windows quick launch** requires a project. In a freshly extracted folder, run `.\cub3d.exe init --dir my-part` in PowerShell or copy an existing project into a subfolder. Double-click [Launch-Cub3D.bat](Launch-Cub3D.bat) and keep the console open. The launcher tries the adjacent executable, the Cargo-installed copy, local release and debug builds, then Cargo.
 
-Start in the repository root with Git, rustup and Cargo's bin directory on your PATH. On Windows use PowerShell with the MSVC C++ build tools or the [tested LLVM-MinGW setup](docs/backends/sculta.md). On Linux install a C compiler and linker, for example via `build-essential` on Ubuntu.
+Each archive includes the Cub3D licenses and [Rust dependency notices](THIRD_PARTY_NOTICES.txt). Install Sculta separately to build recipes. Only projects with a `[condition]` stage need Hullyeah.
 
-Run these commands in PowerShell or Bash. The repository selects Rust 1.100.1 through `rust-toolchain.toml`.
+## Build your first part
+
+For a source install, start in the repository root with Git, rustup and Cargo's bin directory on PATH. On Windows use PowerShell with the MSVC C++ build tools or the [tested LLVM-MinGW setup](docs/backends/sculta.md). On Linux install a compiler and linker such as Ubuntu's `build-essential`.
 
 ```sh
 rustup toolchain install 1.100.1
 cargo install --locked --path .
+```
+
+With either Cub3D installation, install the pinned Sculta CLI using Cargo, then create a project in a writable directory.
+
+```sh
 cargo install --git https://github.com/wrong-nebula/sculta --rev e6abfe4393e367d77213e9663e30d0542ac92b38 --locked sculta-cli
-cub3d doctor
 cub3d init --dir my-part
 cd my-part
+cub3d doctor
 cub3d build
 cub3d verify --json
+cub3d inspect out/part.3mf
+cub3d sheet out/part.3mf --out out/sheet.png
 cub3d view
 ```
 
@@ -33,12 +42,37 @@ Leave the viewer running. Edit `src/part.pipe` and the targets in `cub3d.toml`, 
 | Command | What it does |
 | --- | --- |
 | `cub3d init` | Creates a recipe, manifest and `cub3d.lock`. Use `--force` only to overwrite starter files. |
-| `cub3d doctor` | Checks the Sculta version, reports its binary hash and checks project pins when present. Set `CUB3D_SCULTA_BIN` to select an executable. A version string alone cannot prove the Git revision. |
-| `cub3d build` | Runs Sculta with `--strict --unit mm --no-fs` and writes `out/part.3mf`, `out/preview.png` and `out/build-manifest.json`. |
-| `cub3d verify` | Checks the existing 3MF, saves `out/verification.json` and exits nonzero on failure. Add `--json` for machine-readable stdout. |
-| `cub3d view` | Opens the exported 3MF in an offline WebGL 2 viewer and watches for new outputs. |
+| `cub3d doctor` | Checks backend versions, binary hashes and project pins. Select executables with `CUB3D_SCULTA_BIN` or `CUB3D_HULLYEAH_BIN`. Use `--update-lock` to record supported pins. |
+| `cub3d build` | Stages the mesh and preview, then records commands and hashes in `out/build-manifest.json`. Use `--force` to rerun all stages. |
+| `cub3d verify --json` | Checks the existing mesh and artifact hashes, writes `out/verification.json` and exits nonzero on failure. Omit `--json` for a readable summary. |
+| `cub3d inspect model.glb --json` | Reports mesh statistics and GLB attributes. Omit `--json` for text. Accepts 3MF or GLB without a manifest. |
+| `cub3d sheet model.glb --out sheet.png` | Renders four orthographic views of a 3MF or GLB. Add `--wireframe` for visible edges or `--size 2048` for a larger square PNG (256 to 4096 px, default 1024). |
+| `cub3d view` | Opens a live offline WebGL 2 viewer for 3MF and GLB. |
 
-The `mesh_basic` profile checks millimeter units, triangle validity, edge closure and winding, component count, positive signed volume per shell, XYZ spans and optional volume and triangle limits. It does not certify self-intersections or CAD B-reps. The preview renders the source scene. Only the single-part 3MF mesh is verified.
+The content-addressed build cache reuses outputs when the recorded inputs, backend identities and output hashes still match. Editing the recipe or conditioning script invalidates the cache. After a failed build, previous outputs may remain. Fix the error before verifying.
+
+## Choose a verification profile
+
+The starter uses `profile = "mesh_basic"` and `out/part.3mf`. Set `bbox_mm` to the required XYZ spans and tolerances. Cub3D checks millimeter units, triangles, closure, winding, components and positive signed volume per shell. Add `volume_mm3`, `expected_genus` or `centroid_mm` to catch missing holes or shifted features. These checks do not certify self-intersections or CAD B-reps.
+
+For GLB, set `profile = "game"` under `[project]` and `mesh = "out/part.glb"` under `[outputs]`. Replace the starter's mechanical checks with game targets. GLB uses Y-up meters, so the starter's 40 x 25 x 15 mm box has the following exported spans.
+
+```toml
+[verify]
+bbox_m = { target = [0.040, 0.015, 0.025], tolerance = [0.0001, 0.0001, 0.0001] }
+max_triangles = 500
+require_normals = true
+```
+
+Sculta can export GLB directly. To fix normals and pack UVs before verification, install pinned [Hullyeah](docs/backends/hullyeah.md) and add this optional stage.
+
+```toml
+[condition]
+backend = "hullyeah"
+inline = "fix_normals() | uv_pack(angle=45, margin=0.01)"
+```
+
+Add `require_uvs = true` and `uv_bounds_0_1 = true` under `[verify]` to check the final UVs. See the [game bracket](fixtures/game-bracket/cub3d.toml) for a complete example. Only the configured mesh is verified. Passthrough exports come directly from Sculta.
 
 ## Live viewer
 
@@ -47,7 +81,7 @@ The `mesh_basic` profile checks millimeter units, triangle validity, edge closur
 The viewer opens `./cub3d.toml` when present. Otherwise it prefers `fixtures/bracket-hole/cub3d.toml`, then the first project alphabetically. The **Part Picker** lists projects in immediate subdirectories and under `fixtures/*/`. Use `--manifest` to choose the starting project. Opening or selecting a project builds and verifies its configured mesh if missing. Use `--no-autobuild` to skip this step.
 
 - **Rebuild** runs Sculta and verification while preserving the camera. Click the status badge to inspect failures.
-- Drop a single-mesh `.3mf` file up to 32 MB onto the viewport to inspect it locally. Cub3D parses a temporary copy and leaves project outputs untouched. Click **Back to project** to resume live updates.
+- Use **Open** or drop a `.3mf` or `.glb` file up to 32 MB onto the viewport. The viewer displays GLB geometry Z-up and leaves project outputs untouched. Click **Back to project** to resume live updates.
 
 Every 750 ms the page checks `/api/version` for changes to the configured mesh, verification report and build record. It fetches `/api/state` on startup and after changes, keeping the current camera. A missing report or one older than the mesh or build record shows **PENDING**. Click **Rebuild** to refresh it.
 
@@ -85,7 +119,9 @@ const { ready, versionToken, view, section, stats, verification } = viewer.getSt
 
 [CI](.github/workflows/ci.yml) runs `cargo fmt --check` and `cargo test --bins` on Ubuntu and Windows for every push, pull request, weekly run and manual dispatch. Pushes and pull requests require no Sculta installation.
 
-Every Monday at 06:17 UTC (`17 6 * * 1`), the full suite runs off the hour to reduce scheduling delays. Manual runs can override `sculta_commit` with a full SHA to test an upgrade without changing the project pin. Both paths install Sculta, run `cargo test` and upload the test log on failure.
+Every Monday at 06:17 UTC (`17 6 * * 1`), the full suite runs off the hour to reduce scheduling delays. Weekly and manual runs install and cache both Sculta and Hullyeah, run `cargo test` and upload the test log on failure. Manual runs accept full 40-character SHAs for `sculta_commit` and `hullyeah_commit` to test compatibility without editing project pins.
+
+The [release workflow](.github/workflows/release.yml) builds both archives on a manual run or a `v*` tag push. A branch dispatch produces workflow artifacts only. A run on a `v*` tag publishes both archives and `SHA256SUMS.txt` with generated release notes.
 
 - Keep the repository public for [free standard hosted runners](https://docs.github.com/en/actions/concepts/billing-and-usage). Private repositories draw on monthly allowances.
 - GitHub [disables scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) after 60 days of public repository inactivity. Re-enable CI in Actions if needed.
@@ -94,4 +130,4 @@ Every Monday at 06:17 UTC (`17 6 * * 1`), the full suite runs off the hour to re
 
 ## Licensing
 
-Copyright 2026 Bears Brother Labs. Cub3D is available under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). [Sculta](https://github.com/wrong-nebula/sculta) is a separately installed external program licensed under GPL-3.0-or-later. Cub3D neither links nor bundles Sculta.
+Copyright 2026 Bears Brother Labs. Cub3D is available under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). [Sculta](https://github.com/wrong-nebula/sculta) is a separately installed external program licensed under GPL-3.0-or-later. [Hullyeah](https://github.com/wrong-nebula/hullyeah) is MIT OR Apache-2.0. Cub3D invokes both as separate processes and neither links nor bundles them.
