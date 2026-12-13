@@ -13,21 +13,38 @@
 body { margin:0; overflow:hidden; color:#ecf2fa; background:#0b0e14; font:14px/1.45 "Segoe UI",system-ui,sans-serif }
 canvas { display:block; width:100vw; height:100dvh; touch-action:none; cursor:grab }
 canvas:active { cursor:grabbing }
-button { background:none; font:inherit; color:inherit; border:0; cursor:pointer; transition:background .14s,color .14s }
+button { background:none; font:inherit; color:inherit; border:0; cursor:pointer; transition:background .14s,color .14s,box-shadow .14s }
 button:focus-visible, summary:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 svg { display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round }
 .glass { position:fixed; background:linear-gradient(125deg,#202734ed,#161c26ed); backdrop-filter:blur(18px);
   border:1px solid #ffffff1c; box-shadow:0 12px 32px #0004,inset 0 1px #ffffff06; border-radius:16px }
-#bar { top:var(--edge); left:var(--edge); max-width:calc(100vw - 2 * var(--edge)); padding:9px 13px;
-  display:flex; align-items:center; gap:11px; height:46px; border-radius:24px; white-space:nowrap }
+#bar, #dock, #slice { max-width:calc(100vw - 2 * var(--edge)); overflow-x:auto; scrollbar-width:thin; scrollbar-color:#475164 transparent }
+#bar button, #dock button { display:flex; align-items:center; justify-content:center; width:auto; flex:none;
+  gap:6px; padding:0 11px; white-space:nowrap }
+#bar { top:var(--edge); left:var(--edge); padding:6px 9px;
+  display:flex; align-items:center; gap:4px; border-radius:24px }
 #bar:hover { border-color:#ffffff42 }
-#status { display:flex; align-items:center; min-width:0; gap:9px; padding:0 }
-#picker, #rebuild, #back { font:600 13px "Segoe UI",system-ui,sans-serif; color:#dfe9f6; cursor:pointer;
-  border:1px solid var(--line); border-radius:16px; padding:5px 10px; background:#ffffff08; min-width:0 }
-#picker { max-width:min(36vw,220px); text-overflow:ellipsis; background:#161d28 }
-#rebuild, #back { flex:none; color:var(--accent); display:flex; gap:6px; align-items:center }
-#bar :is(button,select):hover { color:white }
-#bar :disabled { opacity:.6; cursor:progress }
+#bar button { height:32px; border-radius:16px }
+#bar #status { gap:9px; padding:0 7px }
+#picker, #rebuild, #projectBack { font:600 13px "Segoe UI",system-ui,sans-serif; color:var(--accent);
+  border:1px solid var(--line); background:#ffffff08 }
+#bar #picker { min-width:min(110px,35vw); max-width:min(36vw,220px); color:#dfe9f6; background:#161d28; justify-content:space-between }
+#picker span, #parts [role=option] span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#picker svg { transition:transform .15s }
+#picker[aria-expanded=true] svg { transform:rotate(180deg) }
+#bar #picker:is(:hover,[aria-expanded=true]) { border-color:#6de5d35c }
+#parts { z-index:2; top:calc(var(--edge) + 58px); left:var(--edge); padding:5px; border-radius:14px;
+  width:max-content; min-width:min(232px,100vw - 24px); max-width:min(420px,100vw - 2 * var(--edge));
+  max-height:min(45dvh,360px); overflow:auto; scrollbar-width:thin; scrollbar-color:#475164 transparent; font-size:13px }
+#parts [role=option] { display:flex; align-items:center; justify-content:space-between; gap:14px; cursor:pointer;
+  padding:8px 11px; border-radius:9px; transition:background .15s,color .15s }
+#parts [role=option]::after { content:"✓"; visibility:hidden }
+#parts [aria-selected=true] { background:#56dbc51c; color:var(--accent) }
+#parts [aria-selected=true]::after { visibility:visible }
+#parts [role=option]:hover { background:#ffffff10 }
+#parts [role=option]:focus-visible { outline:1px solid #6de5d388; outline-offset:-1px }
+#bar button:hover { color:white }
+#bar :is(:disabled,[aria-disabled=true]) { opacity:.6; cursor:progress }
 #rebuild:disabled svg { animation:spin 1.2s linear infinite }
 @keyframes spin { to { transform:rotate(360deg) } }
 #dropzone { position:fixed; inset:12px; display:grid; place-items:center; pointer-events:none;
@@ -37,7 +54,7 @@ svg { display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.5
 #drawer:not([hidden]) ~ #notice { display:none }
 @media(max-width:800px) { #size { display:none } }
 @media(max-width:400px) { #rebuild svg, #live { display:none } }
-#name { font-size:14px; font-weight:600; text-overflow:ellipsis; overflow:hidden; min-width:0 }
+#name { font-size:14px; font-weight:600; text-overflow:ellipsis; overflow:hidden; max-width:min(36vw,260px) }
 #live { flex:none; width:6px; height:6px; background:var(--accent); box-shadow:0 0 8px #6de5d373; border-radius:50%; animation:watch 3s ease-in-out infinite }
 #live.off { animation:none; background:#ffad68; box-shadow:none }
 @keyframes watch { 50% { opacity:.5 } }
@@ -67,25 +84,34 @@ dd { text-align:right; overflow-wrap:anywhere }
 code { color:var(--accent) }
 #axes { position:fixed; top:var(--edge); right:var(--edge); pointer-events:none; font:600 11px "Segoe UI",sans-serif }
 #dock, #slice { bottom:var(--edge); left:50%; transform:translateX(-50%); padding:6px; display:flex; gap:2px; align-items:center }
-.group { display:flex; gap:2px }
+.group { display:flex; flex:none; gap:2px; margin-inline:auto }
 .group + .group { border-left:1px solid var(--line); padding-left:7px; margin-left:5px }
-.group button { display:grid; justify-items:center; align-content:center; gap:4px; color:#b8c4d3; font-size:11px;
-  font-weight:500; width:clamp(42px,5.5vw,56px); height:54px; padding:0; border-radius:10px }
+#dock button { flex-direction:column; gap:4px; color:#b8c4d3; font-size:11px;
+  font-weight:500; min-width:50px; height:54px; border-radius:10px }
 .group button:hover, #slice button:hover { color:white; background:#ffffff0e }
-button[aria-pressed=true] { color:var(--accent); background:#56dbc517; box-shadow:inset 0 0 0 1px #6de5d327 }
+#dock button[aria-pressed=true], #slice button[aria-pressed=true] { color:var(--accent); background:#56dbc517; box-shadow:inset 0 0 0 1px #6de5d327 }
 #snap { color:#deebfa }
 #slice { bottom:var(--bottom); padding:7px 14px 7px 7px; border-radius:13px; gap:3px }
 #slice button { width:30px; height:30px; font-weight:600; border-radius:7px; font-size:12px }
 input { width:clamp(90px,28vw,208px); accent-color:var(--accent); margin:0 10px; cursor:ew-resize }
 output { min-width:8ch; text-align:right; white-space:nowrap }
-@media(max-width:670px) {
-  :root { --edge:12px; --bottom:138px }
-  #dock { flex-direction:column; gap:4px }
-  .group + .group { border:0; padding:0; margin:0 }
-  .group button { width:clamp(32px,11vw,46px); height:48px; font-size:10px; gap:2px }
-  #axes { top:64px; width:76px }
-  #bar { gap:7px; padding:8px 10px }
-  #size { font-size:11px; padding-left:7px }
+@media(max-width:800px) {
+  :root { --edge:12px; --bottom:146px }
+  #dock { flex-direction:column; align-items:flex-start; gap:4px }
+  .group + .group { border:0; padding:0; margin:0 auto }
+  #dock button { min-width:40px; padding:0 clamp(6px,1.8vw,11px); height:48px; font-size:10px; gap:2px }
+  #axes { top:70px; width:76px }
+  #bar { gap:2px; padding-inline:6px }
+  #bar button, #bar #status { padding-inline:7px; gap:5px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #drawer, #slice, #parts { transition:opacity .15s,translate .15s ease-out,display .15s allow-discrete }
+  #drawer[hidden], #parts[hidden], #slice[hidden] { opacity:0; translate:0 -5px; pointer-events:none }
+  #slice[hidden] { translate:0 5px }
+  @starting-style {
+    #drawer, #parts, #slice { opacity:0; translate:0 -5px }
+    #slice { translate:0 5px }
+  }
 }
 @media(prefers-reduced-motion:reduce) { #live { animation:none } }
 </style>
@@ -93,7 +119,10 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
 <body>
 <canvas id="viewport" aria-label="3D mesh. Drag to orbit, Shift-drag to pan, scroll to zoom, double-click to fit."></canvas>
 <div class="hud glass" id="bar">
-  <select id="picker" aria-label="Part Picker" title="Switch part" hidden></select>
+  <button id="picker" aria-haspopup="listbox" aria-controls="parts" aria-expanded="false" hidden>
+    <span id="partName"></span>
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </button>
   <button id="status" aria-controls="drawer" aria-expanded="false" title="Verification and build details">
     <span id="live" title="Watching outputs"></span>
     <span id="name">Cub3D</span><span id="badge">PENDING</span><span id="size" hidden></span>
@@ -102,8 +131,9 @@ output { min-width:8ch; text-align:right; white-space:nowrap }
   <button id="rebuild" title="Build and verify this part" hidden>
     <svg width="14" height="14" viewBox="0 0 16 16"><path d="M14 7a6 6 0 1 0-1 4M14 2v5H9"/></svg>Rebuild
   </button>
-  <button id="back" hidden>Back to project</button>
+  <button id="projectBack" hidden>Back to project</button>
 </div>
+<div class="hud glass" id="parts" role="listbox" aria-label="Part Picker" hidden></div>
 <aside class="hud glass" id="drawer" hidden aria-label="Inspector">
   <h2>Inspector</h2><p id="profile"></p>
   <div id="report"></div>
@@ -238,7 +268,7 @@ function createRenderer() {
       gl_Position = vec4(screen,0.,1.);
     }`,`
     in vec2 screen;
-    uniform float spacing;
+    uniform float spacing, gridOpacity;
     out vec4 color;
     void main(){
       float vignette = smoothstep(.12,1.42,length(screen));
@@ -251,7 +281,7 @@ function createRenderer() {
         vec2 line = abs(fract(uv-.5)-.5)/max(fwidth(uv),vec2(.00001));
         float grid = 1.-smoothstep(.05,1.,min(line.x,line.y)/pixelRatio);
         float fade = (1.-smoothstep(.8,2.45,length(xy)))*smoothstep(.0,.18,abs(eye.z));
-        bg += vec3(.058,.08,.105)*grid*fade;
+        bg += vec3(.058,.08,.105)*grid*fade*gridOpacity;
       }
       color = vec4(bg,1.);
     }`);
@@ -269,7 +299,7 @@ function createRenderer() {
     }`,`
     in vec3 point, n, bary;
     uniform vec4 plane;
-    uniform bool wire;
+    uniform float wire;
     out vec4 color;
     void main(){
       vec3 edge = smoothstep(vec3(0.), fwidth(bary)*pixelRatio*1.05, bary);
@@ -289,7 +319,7 @@ function createRenderer() {
       float ambient = .34+.075*normal.z+.065*studioPos.y-.04*studioPos.x;
       vec3 shaded = albedo*(ambient+.59*key+.24*fill+.16*rim)
                     + vec3(.8,.92,1.)*(.11*sheen+.16*fresnel);
-      if (wire) shaded = mix(vec3(.066,.12,.18),shaded,min(edge.x,min(edge.y,edge.z)));
+      shaded = mix(shaded,vec3(.066,.12,.18),wire*(1.-min(edge.x,min(edge.y,edge.z))));
       if (band>0. && cut>-band) shaded = mix(shaded,vec3(1.,.74,.31),.76);
       color = vec4(shaded,1.);
     }`);
@@ -298,7 +328,8 @@ function createRenderer() {
     layout(location=0) in vec3 position;
     void main(){ gl_Position = project(position); }`,`
     out vec4 color;
-    void main(){ color = vec4(.36,.92,.88,.72); }`);
+    uniform float opacity;
+    void main(){ color = vec4(.36,.92,.88,.72*opacity); }`);
 
   function buffer(stride) {
     const vao = gl.createVertexArray(), vbo = gl.createBuffer();
@@ -346,7 +377,8 @@ function createRenderer() {
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
     let u = use(studio);
-    const step = mesh && options.grid ? 10**Math.round(Math.log10(mesh.radius/5))/mesh.radius : 0;
+    const step = mesh && opacity.grid ? 10**Math.round(Math.log10(mesh.radius/5))/mesh.radius : 0;
+    gl.uniform1f(u.gridOpacity,opacity.grid);
     gl.uniform1f(u.spacing,step);
     gl.uniform3fv(u.bounds,geometry?.hi ?? [0,0,0]);
     gl.drawArrays(gl.TRIANGLES,0,3);
@@ -355,7 +387,7 @@ function createRenderer() {
     gl.enable(gl.DEPTH_TEST);
     gl.bindVertexArray(part.vao);
     u = use(surface);
-    gl.uniform1i(u.wire,options.wireframe);
+    gl.uniform1f(u.wire,opacity.wireframe);
     const plane = [0,0,0,1];
     if (cutting && ratio<1) {
       const i = axes.indexOf(axis);
@@ -364,12 +396,12 @@ function createRenderer() {
     }
     gl.uniform4fv(u.plane,plane);
     gl.drawArrays(gl.TRIANGLES,0,mesh.triangles.length*3);
-    if (options.bbox) {
+    if (opacity.bbox) {
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(box.vao);
-      use(cage);
+      gl.uniform1f(use(cage).opacity,opacity.bbox);
       gl.drawArrays(gl.LINES,0,24);
       gl.disable(gl.BLEND);
     }
@@ -378,19 +410,72 @@ function createRenderer() {
 }
 
 // The dock, URL parameters and public API all use the same state transitions.
-let frame;
-function fit() {
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const opacity = {wireframe:0,bbox:0,grid:0};
+const fades = new Map();
+let frame, glide, animation;
+function schedule() {
+  animation ??= requestAnimationFrame(tick);
+}
+function tick(now) {
+  animation = null;
+  if (glide) {
+    const t = clamp((now-glide.start)/380,0,1);
+    glide.update(1-(1-t)**3);
+    if (t===1) glide = null;
+  }
+  for (const [key,{start,from,to}] of fades) {
+    const t = clamp((now-start)/170,0,1);
+    opacity[key] = from+(to-from)*t*t*(3-2*t);
+    if (t===1) fades.delete(key);
+  }
+  render();
+  if (glide || fades.size) schedule();
+}
+function cancelGlide() {
+  if (!glide) return;
+  glide = null;
+  if (view!=='custom' && (yaw!==presets[view][0] || pitch!==presets[view][1])) view = 'custom';
+}
+function moveCamera([azimuth,elevation],animate,refit) {
   const mesh = geometry?.mesh;
-  if (mesh) frame = {center:mesh.center,radius:mesh.radius};
-  zoom = 1;
-  pan = [0,0];
+  const target = refit && mesh ? {center:mesh.center,radius:mesh.radius} : frame;
+  glide = null;
+  if (animate && !reducedMotion.matches && frame && mesh) {
+    const a = yaw, b = pitch, offset = pan.slice(), origin = frame;
+    const delta = Math.atan2(Math.sin(azimuth-a),Math.cos(azimuth-a));
+    // Orthographic distance is the visible radius after zoom.
+    const distance = origin.radius/zoom;
+    glide = {start:performance.now(),refit,update(t) {
+      yaw = t===1 ? azimuth : a+delta*t;
+      pitch = t===1 ? elevation : b+(elevation-b)*t;
+      if (!refit) return;
+      pan = offset.map(v=>v*(1-t));
+      frame = t===1 ? target : {
+        center:origin.center.map((v,i)=>v+(target.center[i]-v)*t),
+        radius:origin.radius+(target.radius-origin.radius)*t
+      };
+      zoom = t===1 ? 1 : frame.radius/(distance+(target.radius-distance)*t);
+    }};
+    schedule();
+  } else {
+    yaw = azimuth;
+    pitch = elevation;
+    if (refit) {
+      frame = target;
+      zoom = 1;
+      pan = [0,0];
+    }
+  }
   render();
 }
-function setView(name) {
+function fit() {
+  moveCamera(presets[view] ?? [yaw,pitch],true,true);
+}
+function setView(name,{animate=false}={}) {
   if (!Object.hasOwn(presets,name)) throw new RangeError('Unknown camera view');
   view = name;
-  [yaw,pitch] = presets[name];
-  render();
+  moveCamera(presets[name],animate,glide?.refit ?? false);
 }
 function setSection(direction,value) {
   if (!axes.includes(direction) || !Number.isFinite(value)) throw new RangeError('Invalid section');
@@ -403,13 +488,21 @@ function clearSection() {
   cutting = false;
   render();
 }
-function setOptions(values) {
-  for (const key of ['wireframe','bbox','grid']) {
-    if (key in values) options[key] = Boolean(values[key]);
+function setOptions(values,animate=false) {
+  for (const key of Object.keys(opacity)) {
+    if (!(key in values)) continue;
+    options[key] = Boolean(values[key]);
+    const to = Number(options[key]);
+    fades.delete(key);
+    if (animate && !reducedMotion.matches) {
+      fades.set(key,{start:performance.now(),from:opacity[key],to});
+      schedule();
+    } else opacity[key] = to;
   }
   if (['full','minimal','none'].includes(values.hud)) {
     options.hud = document.body.dataset.hud = values.hud;
     if (options.hud!=='full') showDrawer(false);
+    if (options.hud==='none') closePicker();
   }
   render();
 }
@@ -442,15 +535,15 @@ for (const name of Object.keys(presets)) {
   const face = faces[name] ?? faces.front+faces.right+faces.top;
   const icon = '<path d="'+face+'" fill="currentColor" fill-opacity=".4" stroke="none"/>'+
     '<path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/>';
-  button('views',name,name[0].toUpperCase()+name.slice(1),icon,()=>setView(name));
+  button('views',name,name[0].toUpperCase()+name.slice(1),icon,()=>setView(name,{animate:true}));
 }
 button('views','fit','Fit','<path d="M9 3H4v5m11-5h5v5M4 16v5h5m11-5v5h-5"/><circle cx="12" cy="12" r="3"/>',fit);
 button('tools','wireframe','Wire','<path d="M12 2l10 17H2zM2 19l14.9-8.5H7.1L22 19M12 2v17"/>',
-  ()=>setOptions({wireframe:!options.wireframe}));
+  ()=>setOptions({wireframe:!options.wireframe},true));
 button('tools','bbox','BBox','<path stroke-dasharray="3 3" d="M3 3h18v18H3z"/><path d="M8 8h8v8H8z"/>',
-  ()=>setOptions({bbox:!options.bbox}));
+  ()=>setOptions({bbox:!options.bbox},true));
 button('tools','grid','Grid','<path d="m6 5-4 14h20L18 5zM5 9h14M4 14h16M10 5 9 19m5-14 1 14"/>',
-  ()=>setOptions({grid:!options.grid}));
+  ()=>setOptions({grid:!options.grid},true));
 button('tools','cut','Cut','<path d="M5 9V5l7-3 7 3v4M5 15v4l7 3 7-3v-4M2 12l10-4 10 4-10 4z"/>',
   ()=>cutting ? clearSection() : setSection(axis,ratio));
 button('tools','snap','Snap','<path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>',()=>{
@@ -468,7 +561,78 @@ function showDrawer(open) {
   $('status').setAttribute('aria-expanded',open);
 }
 $('status').onclick = () => showDrawer($('drawer').hidden);
-window.addEventListener('keydown',e=>{ if (e.key==='Escape') showDrawer(false); });
+const picker = $('picker'), parts = $('parts');
+function closePicker() {
+  parts.hidden = true;
+  picker.setAttribute('aria-expanded',false);
+}
+function openPicker() {
+  if (busy || picker.hidden) return;
+  showDrawer(false);
+  parts.hidden = false;
+  picker.setAttribute('aria-expanded',true);
+  (parts.querySelector('[aria-selected=true]') ?? parts.firstElementChild).focus();
+}
+picker.onclick = () => parts.hidden ? openPicker() : closePicker();
+picker.onkeydown = e => {
+  if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+    e.preventDefault();
+    openPicker();
+  }
+};
+parts.onkeydown = e => {
+  const item = e.target;
+  switch (e.key) {
+    case 'ArrowDown': (item.nextElementSibling ?? parts.firstElementChild).focus(); break;
+    case 'ArrowUp': (item.previousElementSibling ?? parts.lastElementChild).focus(); break;
+    case 'Home': parts.firstElementChild.focus(); break;
+    case 'End': parts.lastElementChild.focus(); break;
+    case 'Enter': case ' ': item.click(); break;
+    case 'Escape': closePicker(); picker.focus(); break;
+    case 'Tab': closePicker(); picker.focus(); return;
+    default: return;
+  }
+  e.preventDefault();
+};
+for (const event of ['pointerdown','focusin']) {
+  document.addEventListener(event,e=>{
+    if (!parts.hidden && !parts.contains(e.target) && !picker.contains(e.target)) closePicker();
+  });
+}
+window.addEventListener('keydown',e=>{ if (e.key==='Escape') { closePicker(); showDrawer(false); } });
+
+function updatePicker(data) {
+  const projects = data.projects ?? [];
+  const reopen = !parts.hidden;
+  picker.hidden = projects.length < 2;
+  $('name').hidden = !picker.hidden;
+  parts.replaceChildren();
+  if (picker.hidden) return closePicker();
+  for (const p of projects) {
+    const duplicate = projects.some(other=>other.id!==p.id && other.name===p.name);
+    const label = duplicate ? p.name+' · '+p.id : p.name;
+    const selected = p.id===data.active_project;
+    const option = element(parts,'div');
+    option.setAttribute('role','option');
+    option.setAttribute('aria-selected',selected);
+    option.tabIndex = -1;
+    option.title = label+'\n'+p.manifest;
+    element(option,'span',label);
+    if (selected) {
+      $('partName').textContent = label;
+      picker.title = label;
+      picker.setAttribute('aria-label','Part Picker, '+label);
+    }
+    option.onclick = ()=>{
+      closePicker();
+      picker.focus();
+      if (!selected) action(()=>request('select',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id})
+      }));
+    };
+  }
+  if (reopen) openPicker();
+}
 
 function triad({right,up,eye}) {
   const colors = ['#ff7885','#79df99','#69b1ff'];
@@ -511,6 +675,10 @@ let drag;
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
   if (drag) return;
+  if (glide) {
+    cancelGlide();
+    render();
+  }
   canvas.setPointerCapture(e.pointerId);
   drag = {id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.button!==0 || e.shiftKey};
 };
@@ -532,6 +700,7 @@ canvas.onpointermove = e => {
 };
 canvas.onwheel = e => {
   e.preventDefault();
+  cancelGlide();
   zoom = clamp(zoom*Math.exp(-e.deltaY*(e.deltaMode===1 ? .04 : .0012)),.02,100);
   render();
 };
@@ -567,19 +736,9 @@ function inspector(data) {
   const {project_name,profile,units,verification:v,build_manifest:build,mesh,verification_stale:stale} = data;
   document.title = project_name+' · Cub3D';
   $('name').textContent = project_name;
-  const picker = $('picker');
-  const parts = data.projects ?? [];
-  picker.hidden = parts.length < 2;
-  $('name').hidden = !picker.hidden;
-  picker.replaceChildren(...parts.map(p => {
-    const label = parts.some(other => other.id!==p.id && other.name===p.name) ? p.name+' · '+p.id : p.name;
-    const option = new Option(label,p.id);
-    option.title = p.manifest;
-    return option;
-  }));
-  picker.value = data.active_project;
+  updatePicker(data);
   $('live').hidden = $('rebuild').hidden = Boolean(data.upload);
-  $('back').hidden = !data.upload;
+  $('projectBack').hidden = !data.upload;
   $('provenance').hidden = Boolean(data.upload);
   let status = 'pending';
   if (data.upload) status = 'local';
@@ -640,7 +799,7 @@ function notice(text) {
 $('notice').onclick = ()=>notice('');
 function applyState(next) {
   const updated = Boolean(state);
-  if (next.upload || state?.upload || next.active_project!==state?.active_project) frame = null;
+  const switched = next.upload || state?.upload || next.active_project!==state?.active_project;
   geometry = next.mesh ? prepare(next.mesh) : null;
   notice(geometry && next.build_error ? next.build_error : '');
   if (geometry) {
@@ -653,7 +812,11 @@ function applyState(next) {
       [reason,'Choose Rebuild to build the part or drop a .3mf file here.'].filter(Boolean).join(' '));
   }
   inspector(next);
-  if (geometry && !frame) fit();
+  if (switched && !geometry) {
+    cancelGlide();
+    frame = null;
+  }
+  if (geometry && (switched || !frame)) fit();
   else render();
   state = next;
   ready = true;
@@ -674,24 +837,23 @@ async function action(load) {
   if (busy) return notice('Please wait for the current operation to finish.');
   generation++;
   busy = true;
-  $('picker').disabled = $('back').disabled = $('rebuild').disabled = true;
+  closePicker();
+  picker.setAttribute('aria-disabled','true');
+  $('projectBack').disabled = $('rebuild').disabled = true;
   try {
     applyState(await load());
     $('live').classList.remove('off');
   } catch (error) {
-    $('picker').value = state?.active_project;
     showDrawer(false);
     notice(error.message);
   } finally {
     busy = false;
-    $('picker').disabled = $('back').disabled = $('rebuild').disabled = false;
+    picker.removeAttribute('aria-disabled');
+    $('projectBack').disabled = $('rebuild').disabled = false;
   }
 }
-$('picker').onchange = e => action(()=>request('select',{
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:e.target.value})
-}));
 $('rebuild').onclick = ()=>action(async()=>(await request('rebuild',{method:'POST'})).state);
-$('back').onclick = ()=>action(()=>request('state'));
+$('projectBack').onclick = ()=>action(()=>request('state'));
 window.ondragover = e => {
   e.preventDefault();
   if (e.dataTransfer.types.includes('Files')) {
