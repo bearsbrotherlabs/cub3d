@@ -1,8 +1,18 @@
 # Cub3D
 
-**v0.2 Experimental**
+[![CI](https://github.com/bearsbrotherlabs/cub3d/actions/workflows/ci.yml/badge.svg)](https://github.com/bearsbrotherlabs/cub3d/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/bearsbrotherlabs/cub3d?display_name=tag)](https://github.com/bearsbrotherlabs/cub3d/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
-Cub3D builds mechanical parts and game assets from Sculta recipes. It independently checks the exported 3MF or GLB against the design targets in `cub3d.toml`. You can also inspect a mesh or render a PNG sheet without a project or backend.
+**Reproducible 3D asset build, independent mesh verification, and offline WebGL 2 viewer for AI agents and engineers.**
+
+Cub3D builds mechanical parts and game assets from [Sculta](https://github.com/wrong-nebula/sculta) recipes (with optional [Hullyeah](https://github.com/wrong-nebula/hullyeah) mesh conditioning), independently verifies exported `.3mf` and `.glb` meshes against exact design targets in `cub3d.toml`, renders headless orthographic contact sheets, and opens a zero-dependency WebGL 2 inspector.
+
+![Cub3D Studio Viewer with 3D pin notes and live verification status](docs/assets/viewer-studio.png)
+
+- **Build deterministically:** Content-addressed caching, pinned backend commits (`cub3d.lock`), atomic publish/rollback, and recorded provenance in `out/build-manifest.json`.
+- **Verify independently:** Pure-Rust `.3mf` and `.glb` parsers check dimensions, tolerances, closure, winding, genus, signed shell volume, vertex budgets, normals, and UV bounds without trusting the build backend.
+- **Inspect & annotate offline:** Headless 2x2 orthographic PNG contact sheets (`cub3d sheet`) plus a self-contained WebGL 2 viewer (`cub3d view`) with Studio/Dark lighting, clickable defect highlighting, and 3D pin notes you can copy straight into an AI coding agent.
 
 ## Prebuilt binaries
 
@@ -51,6 +61,15 @@ Leave the viewer running. Edit `src/part.pipe` and the targets in `cub3d.toml`, 
 
 The content-addressed build cache reuses outputs when the recorded inputs, backend identities and output hashes still match. Editing the recipe or conditioning script invalidates the cache. After a failed build, previous outputs may remain. Fix the error before verifying.
 
+<details>
+<summary>Example headless contact sheet (<code>cub3d sheet out/part.3mf --wireframe</code>)</summary>
+
+<p align="center">
+  <img src="docs/assets/contact-sheet.png" alt="Cub3D headless 2x2 orthographic contact sheet" width="640">
+</p>
+
+</details>
+
 ## Choose a verification profile
 
 The starter uses `profile = "mesh_basic"` and `out/part.3mf`. Set `bbox_mm` to the required XYZ spans and tolerances. Cub3D checks millimeter units, triangles, closure, winding, components and positive signed volume per shell. Add `volume_mm3`, `expected_genus` or `centroid_mm` to catch missing holes or shifted features. These checks do not certify self-intersections or CAD B-reps.
@@ -86,16 +105,20 @@ The viewer opens `./cub3d.toml` when present. Otherwise it prefers `fixtures/bra
 Every 750 ms the page checks `/api/version` for changes to the configured mesh, verification report and build record. It fetches `/api/state` on startup and after changes, keeping the current camera. A missing report or one older than the mesh or build record shows **PENDING**. Click **Rebuild** to refresh it.
 
 - Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Double-click or choose **Fit** to recenter. Front looks along +Y with +Z up.
-- Click the project pill for verification measurements, failures and build provenance. Toggle **Wire**, **BBox** and **Grid** for reference geometry.
-- **Cut** clips along X, Y or Z from the lower to the upper bound. Amber backfaces reveal the interior. **Snap** saves the canvas as a PNG without controls.
+- Click the project pill for verification measurements, failures and build provenance. Clicking a failure card highlights the offending edges, triangles or bounding box directly on the mesh and glides the camera to focus it (click again or press `Esc` to clear).
+- Toggle **Wire**, **BBox** and **Grid** for reference geometry. **Cut** clips along X, Y or Z from the lower to the upper bound (amber backfaces reveal the interior). **Snap** saves the canvas as a PNG without controls.
+- Open **Scene** to switch between **Dark** and **Studio** light themes, pick **Softbox**, **Warm** or **Technical** lighting, and toggle the procedural ground contact shadow. Click **Turntable** for continuous rotation (dragging stops it).
+- Toggle **Notes** to click directly on the mesh surface and drop numbered 3D pins with exact `(x, y, z)` coordinates and surface normals (saved per project in `localStorage`). Use **Copy for Agent** or **Download JSON** to hand spatial feedback directly to an AI coding agent.
 
 ### Camera URLs and agent captures
 
-Append a query to the printed URL, for example `/?view=front&hud=none` or `/?view=iso&section=0.5&axis=x&grid=1`.
+Append a query to the printed URL, for example `/?view=front&hud=none` or `/?view=iso&theme=studio&light=warm&grid=1`.
 
 | Parameter | Values |
 | --- | --- |
 | `view` | `iso` (default), `front`, `right`, `top`, `back`, `left`, `bottom` |
+| `theme` | `dark` (default) or `studio` |
+| `light` | `softbox` (default), `warm`, `technical` |
 | `wireframe`, `bbox`, `grid` | `0` (default) or `1` |
 | `section`, `axis` | Ratio from 0 to 1 enables clipping along `x`, `y` or `z` (default) |
 | `hud` | `full` (default), `minimal` (pill only), `none` |
