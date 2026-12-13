@@ -201,6 +201,10 @@ mod tests {
 
     #[test]
     fn detects_swapped_build_artifacts() -> Result<()> {
+        if manifest::find_sculta().is_err() && std::env::var_os("CUB3D_SCULTA_BIN").is_none() {
+            eprintln!("Skipping Sculta integration test because sculta is unavailable");
+            return Ok(());
+        }
         use crate::{diagnostics::VerificationReport, verify::check_provenance};
         let dir = tempfile::tempdir()?;
         let root = dir.path();
