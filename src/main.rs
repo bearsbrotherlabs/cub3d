@@ -71,7 +71,7 @@ fn doctor(manifest: Option<PathBuf>, json: bool) {
             "{}",
             json!({"schema_version":"cub3d.doctor.v1","version":env!("CARGO_PKG_VERSION"),
             "os":os,"arch":arch,"rust":rust,"manifest":manifest,
-            "capabilities":{"inspect":true,"sheet":true,"capture":capture::browser_path().is_ok(),"studio":"A0"},
+            "capabilities":{"inspect":true,"sheet":true,"capture":capture::browser_path().is_ok(),"studio":"A"},
             "browsers":{"chrome":chrome,"edge":edge}})
         );
     } else {
@@ -80,7 +80,7 @@ fn doctor(manifest: Option<PathBuf>, json: bool) {
             env!("CARGO_PKG_VERSION")
         );
         println!(
-            "Static GLB inspection and CPU sheets available | Studio A0 | capture requires Chrome or Edge"
+            "Static GLB inspection and CPU sheets available | Studio A | capture requires Chrome or Edge"
         );
         println!("Browser installations found | Chrome {chrome} | Edge {edge}");
         println!(
@@ -98,6 +98,9 @@ fn run(cli: Cli) -> Result<()> {
             "use init --dir to choose a workspace"
         );
         None
+    } else if matches!(cli.command, Command::View { .. }) {
+        // Content::view discovers and retains the validated project.
+        cli.manifest
     } else {
         config::load(cli.manifest.as_deref())?
     };
@@ -145,7 +148,8 @@ fn run(cli: Cli) -> Result<()> {
             port,
             no_open,
         } => {
-            let content = server::Content::new(path.as_deref(), stage.as_deref(), None)?;
+            let content =
+                server::Content::view(path.as_deref(), stage.as_deref(), manifest.as_deref())?;
             server::run(port, no_open, content)?;
         }
         Command::Capture(args) => capture::run(args, json)?,

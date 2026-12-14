@@ -1,5 +1,5 @@
 mod inspect;
-pub use inspect::analyze;
+pub use inspect::{analyze, analyze_bytes};
 
 use crate::assets::{glb::GlbInfo, stats::Stats};
 use serde::Serialize;

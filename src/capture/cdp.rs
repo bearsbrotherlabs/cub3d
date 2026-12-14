@@ -275,7 +275,10 @@ impl Cdp {
             nav["errorText"]
         );
         let deadline = Instant::now() + Duration::from_secs(15);
-        let check = format!("location.origin === {} && !!window.studio", json!(url));
+        let check = format!(
+            "location.origin === {} && typeof window.studio?.then === 'function'",
+            json!(url)
+        );
         while self.evaluate(&check)? != true {
             ensure!(Instant::now() < deadline, "Studio failed to load");
             thread::sleep(Duration::from_millis(30));
@@ -313,3 +316,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "studio_smoke.rs"]
+mod studio_smoke;

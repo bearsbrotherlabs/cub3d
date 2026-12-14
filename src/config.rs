@@ -116,10 +116,12 @@ pub fn stage_url(url: &str) -> std::result::Result<String, String> {
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-struct Workspace {
-    project: Project,
-    targets: BTreeMap<String, Target>,
-    references: BTreeMap<String, PathBuf>,
+pub(crate) struct Workspace {
+    #[serde(skip)]
+    pub root: PathBuf,
+    pub project: Project,
+    pub targets: BTreeMap<String, Target>,
+    pub references: BTreeMap<String, PathBuf>,
     outputs: Outputs,
     // A0 uses explicit CLI settings only.
     #[serde(rename = "capture")]
@@ -127,10 +129,10 @@ struct Workspace {
 }
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-struct Project {
+pub(crate) struct Project {
     #[serde(rename = "name")]
     _name: Option<String>,
-    default_target: Option<String>,
+    pub default_target: Option<String>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -140,12 +142,12 @@ struct Outputs {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum Target {
+pub(crate) enum Target {
     Asset { path: PathBuf },
     Stage { url: String },
 }
 
-fn validate(path: &Path) -> Result<()> {
+fn workspace(path: &Path) -> Result<Workspace> {
     let bytes = read_limited(path, 1024 * 1024)?;
     let mut doc: toml::Table = toml::from_str(std::str::from_utf8(&bytes)?)?;
     match doc.remove("schema_version") {
@@ -163,35 +165,61 @@ fn validate(path: &Path) -> Result<()> {
             .context(ErrorCode("unsupported_schema"))
         }
     }
-    let workspace: Workspace = doc.try_into()?;
-    let root = path.parent().context("missing workspace root")?;
-    if let Some(name) = workspace.project.default_target {
+    let mut workspace: Workspace = doc.try_into()?;
+    let root = &path
+        .parent()
+        .context("missing workspace root")?
+        .canonicalize()?;
+    workspace.root = root.clone();
+    if let Some(name) = &workspace.project.default_target {
         ensure!(
-            workspace.targets.contains_key(&name),
+            workspace.targets.contains_key(name),
             "unknown default target {name}"
         );
     }
-    for target in workspace.targets.values() {
+    for target in workspace.targets.values_mut() {
         match target {
             Target::Asset { path } => {
                 resolved_path(root, "asset", path)?;
             }
             Target::Stage { url } => {
-                stage_url(url).map_err(anyhow::Error::msg)?;
+                *url = stage_url(url).map_err(anyhow::Error::msg)?;
             }
         }
     }
     for path in workspace.references.values() {
         resolved_path(root, "reference", path)?;
     }
-    if let Some(path) = workspace.outputs.directory {
-        resolved_path(root, "outputs", &path)?;
+    if let Some(path) = &workspace.outputs.directory {
+        resolved_path(root, "outputs", path)?;
     }
-    Ok(())
+    Ok(workspace)
+}
+
+// Recheck every component on each HTTP read, including Windows junctions.
+pub(crate) fn project_bytes(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
+    project_path("resource", path)?;
+    let mut current = root.to_owned();
+    for part in path.components() {
+        current.push(part);
+        let meta = current.symlink_metadata()?;
+        ensure!(!meta.is_symlink(), "linked resource");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(meta.file_attributes() & 0x400 == 0, "reparse point");
+        }
+    }
+    ensure!(current.canonicalize()?.starts_with(root), "outside project");
+    read_limited(&current, limit)
 }
 
 /// Only discover a manifest in the working directory, never in ancestor folders.
 pub fn load(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
+    Ok(discover(explicit)?.map(|(path, _)| path))
+}
+
+pub(crate) fn discover(explicit: Option<&Path>) -> Result<Option<(PathBuf, Workspace)>> {
     let file = explicit.unwrap_or(Path::new(MANIFEST));
     let parent = file
         .parent()
@@ -206,7 +234,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
     if explicit.is_none() && !path.try_exists()? {
         return Ok(None);
     }
-    validate(&path)
+    let project = workspace(&path)
         .map_err(|err| {
             if err.is::<ErrorCode>() {
                 err
@@ -215,7 +243,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
             }
         })
         .with_context(|| format!("invalid manifest {}", file.display()))?;
-    Ok(Some(file.to_owned()))
+    Ok(Some((file.to_owned(), project)))
 }
 
 pub fn init(dir: &Path) -> Result<PathBuf> {

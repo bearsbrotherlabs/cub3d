@@ -14,53 +14,10 @@ use std::{
 const HTML: &[u8] = include_bytes!("../studio_dist/index.html");
 const JS: &[u8] = include_bytes!("../studio_dist/main.js");
 
-use crate::{assets, capture::Settings, config, ErrorCode};
+mod content;
+use crate::{config, diagnostics};
+pub use content::Content;
 use std::path::Path;
-
-pub struct Content {
-    config: Vec<u8>,
-    asset: Option<Vec<u8>>,
-    stage: Option<String>,
-}
-
-impl Content {
-    pub fn new(
-        path: Option<&Path>,
-        stage: Option<&str>,
-        settings: Option<&Settings>,
-    ) -> Result<Self> {
-        ensure!(path.is_none() || stage.is_none(), "choose a single target");
-        let stage = stage
-            .map(config::stage_url)
-            .transpose()
-            .map_err(anyhow::Error::msg)?;
-        let asset = path
-            .map(|p| assets::load_bytes(p).map(|(_, bytes)| bytes))
-            .transpose()
-            .context(ErrorCode("invalid_asset"))?;
-        let mode = if asset.is_some() {
-            "asset"
-        } else if stage.is_some() {
-            "stage"
-        } else {
-            "empty"
-        };
-        let mut data =
-            serde_json::to_value(settings.unwrap_or(&Settings::for_target(asset.is_some())))?;
-        data["mode"] = mode.into();
-        data["url"] = serde_json::to_value(&stage)?;
-        data["headless"] = settings.is_some().into();
-        Ok(Self {
-            config: serde_json::to_vec(&data)?,
-            asset,
-            stage,
-        })
-    }
-    pub fn asset_hash(&self) -> Option<String> {
-        self.asset.as_deref().map(config::sha256)
-    }
-}
-
 pub fn run(port: Option<u16>, no_open: bool, content: Content) -> Result<()> {
     let content = Arc::new(content);
     let mut server = start_server(port.unwrap_or(7331), content.clone()).or_else(|err| {
@@ -181,6 +138,7 @@ struct Headers {
     request: String,
     host: String,
     origin: Option<String>,
+    length: Option<u64>,
 }
 
 fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
@@ -210,7 +168,8 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
                 "duplicate origin"
             ),
             "content-length" => ensure!(
-                length.replace(value.parse::<u64>()?).is_none() && length == Some(0),
+                value.bytes().all(|b| b.is_ascii_digit())
+                    && length.replace(value.parse::<u64>()?).is_none(),
                 "unexpected body"
             ),
             "transfer-encoding" => anyhow::bail!("unexpected transfer encoding"),
@@ -221,37 +180,30 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
         request,
         host: host.context("missing Host")?,
         origin,
+        length,
     })
 }
 
 fn serve(stream: TcpStream, content: &Content) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    let mut input = BufReader::new(&stream);
     let Ok(Headers {
         request,
         host,
         origin,
-    }) = read_headers(&mut BufReader::new(&stream))
+        length,
+    }) = read_headers(&mut input)
     else {
-        return respond(
-            stream,
-            "400 Bad Request",
-            "text/plain",
-            b"Invalid headers",
-            "",
-        );
+        return error(stream, "400 Bad Request", "invalid_headers");
     };
     let port = stream.local_addr()?.port();
     if !(host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
-        || origin.is_some_and(|o| o != format!("http://{host}"))
+        || origin
+            .as_ref()
+            .is_some_and(|o| o != &format!("http://{host}"))
     {
-        return respond(
-            stream,
-            "403 Forbidden",
-            "text/plain",
-            b"Invalid host or origin",
-            "",
-        );
+        return error(stream, "403 Forbidden", "invalid_origin");
     }
     let mut words = request.split_ascii_whitespace();
     let (Some(method), Some(target), Some("HTTP/1.1" | "HTTP/1.0"), None) =
@@ -265,6 +217,31 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
             "",
         );
     };
+    if method == "POST" && target == "/api/inspect-upload" {
+        if origin.is_none() {
+            return error(stream, "403 Forbidden", "missing_origin");
+        }
+        let Some(size) = length else {
+            return error(stream, "411 Length Required", "missing_length");
+        };
+        if size > content::LIMIT {
+            return error(stream, "413 Payload Too Large", "upload_too_large");
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut bytes = Vec::new();
+        let mut buf = [0; 16384];
+        while bytes.len() < size as usize {
+            let n = (size as usize - bytes.len()).min(buf.len());
+            match input.read(&mut buf[..n]) {
+                Ok(0) | Err(_) => return error(stream, "400 Bad Request", "incomplete_upload"),
+                Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            }
+            if Instant::now() > deadline {
+                return error(stream, "408 Request Timeout", "upload_timeout");
+            }
+        }
+        return inspect(stream, Path::new("upload.glb"), &bytes);
+    }
     if method != "GET" {
         return respond(
             stream,
@@ -274,24 +251,85 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
             "Allow: GET\r\n",
         );
     }
-    // Exact embedded paths only. Never translate a request into a disk path.
-    match target.split('?').next().unwrap_or_default() {
+    if length.unwrap_or_default() != 0 {
+        return error(stream, "400 Bad Request", "unexpected_body");
+    }
+    let (route, query) = target
+        .split_once('?')
+        .map_or((target, None), |(p, q)| (p, Some(q)));
+    match route {
         "/" | "/index.html" => {
-            let frame = content.stage.as_deref().unwrap_or("'none'");
-            let policy = format!("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' blob:; img-src blob:; frame-src {frame}; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: origin\r\n");
+            let frame = content.frames();
+            let policy = format!("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' blob: data:; frame-src {frame}; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: origin\r\n");
             respond(stream, "200 OK", "text/html; charset=utf-8", HTML, &policy)
         }
-        "/api/config" => respond(stream, "200 OK", "application/json", &content.config, ""),
-        "/api/asset" if content.asset.is_some() => respond(
+        "/api/config" => respond(
             stream,
             "200 OK",
-            "model/gltf-binary",
-            content.asset.as_deref().unwrap(),
+            "application/json",
+            &serde_json::to_vec(&content.config())?,
             "",
         ),
-
+        "/api/asset" | "/api/diagnostics" => {
+            let name = match query {
+                None => None,
+                Some(q) => match q
+                    .strip_prefix("target=")
+                    .filter(|s| !s.contains('&'))
+                    .and_then(content::decode)
+                {
+                    Some(name) => Some(name),
+                    None => return error(stream, "400 Bad Request", "invalid_target"),
+                },
+            };
+            let Some((path, bytes)) = content.asset(name.as_deref()) else {
+                return error(stream, "404 Not Found", "missing_asset");
+            };
+            if route == "/api/diagnostics" {
+                return inspect(stream, path, &bytes);
+            }
+            let hash = config::sha256(&bytes);
+            respond(
+                stream,
+                "200 OK",
+                "model/gltf-binary",
+                &bytes,
+                &format!("ETag: \"{hash}\"\r\nX-Content-SHA256: {hash}\r\n"),
+            )
+        }
         "/main.js" => respond(stream, "200 OK", "text/javascript; charset=utf-8", JS, ""),
-        _ => respond(stream, "404 Not Found", "text/plain", b"Not found", ""),
+        _ => match content.resource(route) {
+            Some((mime, bytes)) => respond(stream, "200 OK", mime, &bytes, ""),
+            None => error(stream, "404 Not Found", "not_found"),
+        },
+    }
+}
+
+fn error(stream: TcpStream, status: &str, code: &str) -> Result<()> {
+    let body = serde_json::json!({"ok":false,"schema_version":"cub3d.error.v1","error":{"code":code,"message":code.replace('_'," ")}});
+    respond(
+        stream,
+        status,
+        "application/json",
+        &serde_json::to_vec(&body)?,
+        "",
+    )
+}
+
+fn inspect(stream: TcpStream, path: &Path, bytes: &[u8]) -> Result<()> {
+    match diagnostics::analyze_bytes(path, bytes) {
+        Ok(report) => respond(
+            stream,
+            "200 OK",
+            "application/json",
+            &serde_json::to_vec(&report)?,
+            "",
+        ),
+        Err(_) => error(
+            stream,
+            "422 Unprocessable Entity",
+            "invalid_or_unsupported_glb",
+        ),
     }
 }
 
@@ -376,7 +414,7 @@ mod tests {
             for bad in [
                 "/api/asset/",
                 "/api/asset/../config",
-                "/api/diagnostics",
+                "/api/diagnostics/",
                 "/api/reviews",
             ] {
                 assert!(request(bad).starts_with(b"HTTP/1.1 404"));

@@ -5,6 +5,19 @@ use std::{collections::BTreeMap, path::Path};
 
 pub fn analyze(path: &Path) -> Result<Diagnostics> {
     let (asset, sha256) = assets::load(path)?;
+    report(path, asset, sha256)
+}
+
+pub fn analyze_bytes(path: &Path, bytes: &[u8]) -> Result<Diagnostics> {
+    let asset = assets::glb::parse(bytes)?;
+    anyhow::ensure!(
+        !asset.mesh.triangles.is_empty(),
+        "GLB contains no triangles"
+    );
+    report(path, asset, crate::config::sha256(bytes))
+}
+
+fn report(path: &Path, asset: assets::glb::GlbMesh, sha256: String) -> Result<Diagnostics> {
     let (min, max) = stats::bounds(&asset.mesh.vertices)?;
     let mut totals = stats::Stats::default();
     let mut meshes = BTreeMap::<usize, stats::Stats>::new();

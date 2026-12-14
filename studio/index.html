@@ -1,24 +1,709 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cub3D Studio</title>
-  <style>
-    html, body, canvas, iframe { width: 100%; height: 100%; margin: 0; background: transparent; border: 0; display: block; overflow: hidden; }
-    main { display: none; }
-    .empty { display: grid; place-items: center; background: #141820; color: #e0ebf5; font: 16px/1.6 system-ui; }
-    .empty main { display: block; }
-    code { color: #8bd9d0; }
-  </style>
-  <script type="module" src="/main.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cub3D Studio</title>
+<style>
+/* The capture document stays transparent. Only interactive Studio owns the chrome. */
+* { box-sizing: border-box }
+html, body, canvas, iframe {
+  width: 100%;
+  height: 100%;
+  display: block;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+}
+[hidden], body:not(.interactive) #studio, .scene .asset, .empty .asset,
+.empty #render, .scene #render, .interactive:not(.empty) #welcome,
+.play :is(aside, #tools, .edge, #metrics, #axes) { display: none !important }
+
+#studio {
+  color-scheme: dark;
+  --panel: #202226;
+  --well: #17191d;
+  --surface: #292c31;
+  --hover: #34383e;
+  --ink: #eff1f4;
+  --muted: #abb2bc;
+  --line: #ffffff18;
+  --edge: #ffffff25;
+  --track: #50555e;
+  --accent: #75e1ca;
+  --contrast: #102c28;
+  --tint: #63dec41c;
+  --warn: #ffb58a;
+  --glass: #22252aea;
+  --shadow: 0 5px 20px #0003, 0 1px 3px #0003;
+  --mono: 11.5px/1.5 Consolas, ui-monospace, monospace;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--well);
+  color: var(--ink);
+  font: 12px/1.45 "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.light #studio {
+  color-scheme: light;
+  --panel: #fdfefe;
+  --well: #eef1f4;
+  --surface: #f4f6f8;
+  --hover: #e8edef;
+  --ink: #202931;
+  --muted: #586572;
+  --line: #1931441a;
+  --edge: #1b354925;
+  --track: #d0d7dd;
+  --accent: #006e63;
+  --contrast: white;
+  --tint: #dff3ef;
+  --warn: #a34712;
+  --glass: #ffffffeb;
+  --shadow: 0 5px 22px #1a354615, 0 1px 3px #1a354610;
+}
+iframe { color-scheme: normal }
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* Common controls */
+header, strong, nav, .row, .slider, button, summary, label, #clear {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+button, input, select, summary { cursor: pointer; user-select: none }
+button, select {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  min-height: 31px;
+  padding: 5px 9px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  transition: background-color .14s, color .14s, border-color .14s;
+}
+button { justify-content: center; white-space: nowrap }
+button:enabled:hover, select:hover { background-color: var(--hover) }
+button:enabled:active:not(#dome) { transform: translateY(1px) }
+button:disabled { opacity: .44; cursor: default }
+button.active, button.active:hover { background-color: var(--tint); color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+select {
+  appearance: none;
+  max-width: 100%;
+  padding-right: 27px;
+  text-overflow: ellipsis;
+  background: var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.4 3.5-3.4' fill='none' stroke='%23828e98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center;
+  border-color: var(--line);
+}
+option { background: var(--panel); color: var(--ink) }
+label { justify-content: space-between; min-height: 32px; margin: 7px 0; color: var(--muted) }
+label:has(input[type=range]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46% auto;
+}
+input { margin: 0; min-width: 0; appearance: none; accent-color: var(--accent) }
+input[type=range] {
+  width: 100%;
+  height: 24px;
+  cursor: ew-resize;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--track) var(--fill)) center / 100% 3px no-repeat;
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid #0003;
+  background: white;
+  box-shadow: 0 1px 4px #0004;
+  transition: box-shadow .15s;
+}
+input[type=range]:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 23%, transparent), 0 1px 3px #0005;
+}
+input[type=range]::-moz-range-thumb {
+  border-radius: 50%;
+  border: 1px solid #0003;
+  background: white;
+  box-shadow: 0 1px 4px #0004;
+}
+output {
+  min-width: 42px;
+  text-align: right;
+  color: var(--ink);
+  font: var(--mono);
+}
+input[type=checkbox] {
+  width: 30px;
+  height: 17px;
+  border-radius: 12px;
+  background: var(--track);
+  transition: background .16s;
+}
+input[type=checkbox]::before {
+  content: "";
+  display: block;
+  margin: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform .16s;
+}
+input:checked { background: var(--accent) }
+input:checked::before { transform: translateX(13px); background: var(--contrast) }
+
+/* Workspace bar */
+header {
+  flex: none;
+  gap: 8px;
+  min-height: 60px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+strong { font-size: 17px; letter-spacing: -.65px; margin-right: 9px }
+strong span { color: var(--muted); font-weight: 400; margin-left: -3px }
+strong svg, #welcome svg { color: var(--accent) }
+#targets { width: clamp(110px, 14vw, 230px); min-width: 90px; margin-right: 6px }
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.seg button { min-height: 27px; padding: 3px 11px; color: var(--muted); font-weight: 600 }
+.seg button.active {
+  color: var(--ink);
+  background: var(--hover);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px #0002;
+}
+.light .seg button.active { background: white }
+#modes { margin-left: auto }
+#status, #count {
+  padding: 4px 9px;
+  color: var(--accent);
+  background: var(--tint);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 20px;
+  white-space: nowrap;
+  margin: 0 auto 0 6px;
+}
+#status::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 6px 1px 0;
+  background: currentColor;
+}
+#theme { padding-inline: 7px; color: var(--muted) }
+#theme::before, #cut::before {
+  content: "";
+  height: 18px;
+  border-left: 1px solid var(--edge);
+  margin-right: 8px;
+}
+#export, #browse, #rust, #rig button {
+  background: var(--accent);
+  color: var(--contrast);
+  font-weight: 600;
+  padding-inline: 14px;
+}
+:is(#export, #browse, #rust, #rig button):hover { filter: brightness(1.09) }
+#open, #openB, #refs button { border-color: var(--line); background-color: var(--surface) }
+:is(#open, #openB, #refs button):enabled:hover { background-color: var(--hover) }
+.play header { min-height: 44px; padding-block: 5px }
+
+/* Outliner and references */
+main { display: flex; flex: 1; min-height: 0; position: relative }
+aside {
+  flex: none;
+  width: clamp(198px, 15.2vw, 260px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+details { padding: 0 14px 16px; border-bottom: 1px solid var(--line) }
+details:not([open]) { padding-bottom: 0 }
+summary, h3 { font-size: 13px; font-weight: 600; letter-spacing: -.14px }
+summary { min-height: 49px; list-style: none }
+summary .icon, #tree .icon { color: var(--muted) }
+summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 0 auto;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] > summary::after { transform: translateY(-2px) rotate(45deg) }
+summary:hover, #tree .active .icon, #clear .icon { color: var(--accent) }
+#tree { margin-inline: -6px }
+#tree button, #issues button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 9px;
+}
+#tree .icon { width: 15px; height: 15px }
+#tree [data-kind=Material] .icon { color: #9296db }
+#tree button span, #baseline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#tree button.active { font-weight: 600; border-color: color-mix(in srgb, var(--accent) 14%, transparent) }
+#refs select, #rig select, #materials { width: 100% }
+#refs .row { margin-top: 8px; gap: 5px }
+#refs button { flex: 1; padding-inline: 4px; gap: 5px; font-size: 11.5px }
+#alignment { margin-top: 14px; border-top: 1px solid var(--line) }
+#alignment label { grid-template-columns: 53px 1fr auto; gap: 4px; font-size: 11px }
+small, #clear, p { color: var(--muted) }
+#count { margin: 0; padding: 1px 7px; font: var(--mono) }
+#issues:not(:empty) + #clear { display: none }
+#issues button, #status.bad, #report p, details:has(#issues button) #count {
+  white-space: normal;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+#issues button { margin-top: 5px; word-break: break-word }
+#clear { font-size: 11.5px }
+#clear .icon { width: 14px }
+
+/* Viewport, glass controls and comparison */
+#center {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  isolation: isolate;
+  overflow: hidden;
+}
+#frame { position: relative; width: 100%; height: 100%; overflow: hidden }
+#render, #overlay, #stage { position: absolute; inset: 0; width: 100%; height: 100% }
+#stage, #overlay { pointer-events: none }
+#stage iframe { pointer-events: auto }
+#overlay { object-fit: contain }
+.peek #overlay { visibility: hidden }
+#frame[data-bg=Dark] { background: radial-gradient(ellipse at 49% 39%, #373c44, #23262c 57%, #16181c) }
+#frame[data-bg=Studio] { background: radial-gradient(ellipse at 50% 40%, #fff, #f2f5f6 58%, #dce4e9) }
+#frame[data-bg=Transparent] { background: repeating-conic-gradient(#41444a 0 25%, #35373c 25% 50%) 0/24px 24px }
+#frame[data-bg=Desktop] { background: linear-gradient(140deg, #153153, #7382cb 49%, #efb997 50%, #79434e) }
+#tools, .edge, #compare, #metrics, #welcome {
+  position: absolute;
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+}
+.edge { top: 16px; padding: 8px; border-radius: 11px }
+#leftToggle { left: 15px }
+#rightToggle { right: 15px }
+#tools, #compare {
+  padding: 5px;
+  gap: 3px;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: calc(100% - 116px);
+}
+#tools { top: 14px }
+#tools select { width: auto; max-width: 119px; background-color: transparent; border-color: transparent }
+#tools select:hover { background-color: var(--hover) }
+#tools select:where(#channel, #backdrop, #view) { field-sizing: content }
+#tools button { gap: 5px }
+#pin { color: var(--accent); background: var(--tint) }
+#pin:hover { box-shadow: inset 0 0 0 1px var(--accent) }
+.slider:has([hidden]) { display: none }
+#slice { width: 80px }
+#metrics {
+  bottom: 16px;
+  left: 16px;
+  padding: 6px 12px;
+  color: var(--muted);
+  font: var(--mono);
+  pointer-events: none;
+  max-width: calc(100% - 100px);
+}
+#compare { bottom: 59px; gap: 12px; padding-right: 14px; max-width: 94% }
+#baseline { max-width: 30vw; font: var(--mono) }
+#wipe { width: clamp(80px, 12vw, 200px) }
+#divider {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 15px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  background: linear-gradient(90deg, transparent, #0002 45%, #fff 45% 55%, #0002 55%, transparent);
+}
+#divider span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 38px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--edge);
+}
+#divider svg { width: 18px; stroke: currentColor; stroke-width: 1.6; fill: none }
+#divider:hover span { color: var(--accent) }
+#axes { position: absolute; bottom: 52px; right: 52px; pointer-events: none }
+#axes span {
+  position: absolute;
+  transform-origin: left center;
+  transform: rotate(var(--angle));
+  background: currentColor;
+  height: 1.5px;
+  font: 600 10px/17px "Segoe UI", sans-serif;
+  color: #e35972;
+  text-align: center;
+  text-shadow: 0 1px 2px #0004;
+}
+#axes span:nth-child(2) { color: #29ab88 }
+#axes span:nth-child(3) { color: #548bef }
+#axes span::before {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #fff9;
+  border-radius: 50%;
+  background: currentColor;
+  z-index: -1;
+}
+#axes span::after {
+  content: attr(data-axis);
+  color: white;
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(calc(-1 * var(--angle)));
+}
+.empty #frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(var(--edge) .8px, transparent 1px) center / 20px 20px;
+}
+#welcome {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  width: min(370px, 88%);
+  padding: 40px 20px;
+  border-radius: 22px;
+  outline: 1px dashed var(--edge);
+  outline-offset: -9px;
+}
+h1 { font-size: 22px; letter-spacing: -.65px; font-weight: 600; margin: 16px 0 0 }
+#welcome p { margin: 5px 0 20px }
+
+/* Inspector */
+#right {
+  width: clamp(300px, 21.8vw, 350px);
+  border: 0;
+  border-left: 1px solid var(--line);
+}
+#tabs { margin: 12px 8px 0; gap: 1px; position: sticky; top: 0; z-index: 1 }
+#tabs button { flex: 1; flex-direction: column; gap: 4px; font-size: 10.5px; padding: 6px 4px }
+#tabs .active .icon { color: var(--accent) }
+section { padding: 0 16px 20px; overflow-wrap: anywhere }
+h3 { margin: 22px 0 10px }
+.metrics:not(:empty), .lightstage {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 11px;
+  margin-bottom: 14px;
+  padding: 1px 11px;
+}
+.metrics > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 0;
+  white-space: pre-wrap;
+}
+.metrics > div + div { border-top: 1px solid var(--line) }
+.metrics span:first-child { color: var(--muted); max-width: 68% }
+.metrics span:first-child::first-letter, summary::first-letter { text-transform: uppercase }
+.metrics span:last-child { text-align: right; font: var(--mono) }
+.metrics span[style]::before {
+  content: "";
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+  background: var(--color);
+}
+#geometry {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  background: none;
+  border: none;
+  padding: 0;
+}
+#geometry > div {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 10px;
+}
+#geometry span:first-child { max-width: none; font-size: 11px }
+#geometry span:last-child { font-size: 16px; text-align: left; line-height: 1.2 }
+#geometry > div:last-child { grid-column: 1 / -1; display: flex; align-items: center }
+#geometry > div:last-child span:last-child { font-size: 12px }
+#properties, #rig, #rig button { margin-top: 12px }
+#rig input { scroll-margin-top: 68px }
+#report p { padding: 9px; border-radius: 8px }
+#report .icon { margin-right: 6px; vertical-align: middle }
+#report details { padding: 0 0 0 4px }
+#report summary { min-height: 40px; text-transform: capitalize }
+#runtime > div:last-child, #report .metrics > div { flex-wrap: wrap }
+#runtime span:last-child, #report .metrics span:last-child { text-align: left }
+#runtime:empty::before { content: "Open a target to see runtime details."; color: var(--muted) }
+
+/* Light direction */
+.lightstage {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 30%, var(--hover), var(--well));
+  overflow: hidden;
+}
+.lightstage::before {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 35%;
+  height: 22%;
+  border: 1px dashed var(--track);
+  border-radius: 50%;
+}
+#dome {
+  display: block;
+  position: relative;
+  width: 152px;
+  height: 152px;
+  padding: 0;
+  margin: 22px auto 18px;
+  border-radius: 50%;
+  border: 1px solid #ffffff38;
+  background: radial-gradient(circle at var(--x, 41.25%) var(--y, 30%), #fff, #dce2eb 13%, #a1aab8 33%, #4d576a 59%, #29303d 72%, #636f81);
+  touch-action: none;
+  cursor: crosshair;
+  box-shadow: inset -2px -3px 9px #ddebff47, 0 12px 14px -8px #0007;
+  transform: none;
+}
+#dome svg { width: 100%; fill: none; stroke: #26334347; stroke-width: .8 }
+#dome::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  left: var(--x, 41.25%);
+  top: var(--y, 30%);
+  transform: translate(-50%, -50%);
+  background: #60f5d7;
+  border: 2px solid #144e47;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #fff9, 0 0 16px 5px #37edd6b3;
+}
+#angles { text-align: center; font: var(--mono); white-space: pre; margin-bottom: 12px }
+#tone { width: 63% }
+
+@media (max-width: 1150px) {
+  header { gap: 4px; padding-inline: 8px; flex-wrap: wrap }
+  strong span { display: none }
+  header button, header .seg button { padding-inline: 7px }
+  #tools { gap: 1px }
+}
+@media (max-width: 960px) {
+  aside {
+    position: absolute;
+    z-index: 3;
+    inset: 64px auto 0 0;
+    border-radius: 0 12px 0 0;
+    box-shadow: var(--shadow);
+  }
+  #right { left: auto; right: 0; border-radius: 12px 0 0; max-width: 100% }
+  header { flex-wrap: wrap; justify-content: center }
+  #modes, #status { margin: 0 }
+}
+@media (max-width: 550px) {
+  header { padding: 6px; gap: 3px }
+  strong { font-size: 14px; margin: 0 }
+  #tools { top: 60px; max-width: 96%; gap: 0 }
+  #tools select, #tools button { font-size: 11px }
+  #compare { bottom: 84px }
+  #axes { right: 38px; bottom: 42px }
+}
+</style>
+<script type="module" src="/main.js"></script>
 </head>
 <body>
-  <main>
-    <h1>Cub3D Studio</h1>
-    <p>Open a GLB or connect a local stage from the terminal.</p>
-    <pre><code>cub3d view model.glb
-cub3d view --stage http://localhost:5173</code></pre>
-  </main>
+  <div id="studio">
+    <header>
+      <strong><svg width="22" height="24" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2 22 7.5v11L12 24 2 18.5v-11zM2 7.5 12 13l10-5.5M12 13v11M7 5l10 5.5v5"/></svg>Cub3D<span>Studio</span></strong>
+      <select id="targets" aria-label="Target"></select>
+      <div class="seg">
+        <button id="asset">Asset</button>
+        <button id="scene">Scene</button>
+      </div>
+      <div class="seg" id="modes">
+        <button class="active">Inspect</button>
+        <button>Play</button>
+        <button>Compare</button>
+      </div>
+      <span id="status" role="status">Ready</span>
+      <button id="reload" data-icon="reload">Reload</button>
+      <button id="open" data-icon="open">Open</button>
+      <button id="theme" data-icon="theme" title="Toggle Studio Light" aria-label="Studio Light"></button>
+      <button id="copy" data-icon="copy">Copy</button>
+      <button id="export" data-icon="export">Export</button>
+      <input type="file" hidden id="file" accept=".glb">
+      <input type="file" hidden id="secondary" accept=".glb">
+      <input type="file" hidden id="image" accept="image/png,image/jpeg,image/webp">
+    </header>
+    <main>
+      <aside id="left">
+        <details open><summary data-icon="tree">Hierarchy</summary>
+          <div id="tree"></div>
+        </details>
+        <details open id="refs" class="asset"><summary data-icon="layers">References</summary>
+          <select id="reference" aria-label="Reference"></select>
+          <div class="row">
+            <button id="addRef" data-icon="addRef">Image</button>
+            <button id="bind" data-icon="bind">Bind view</button>
+          </div>
+          <div id="alignment" hidden>
+            <label>Opacity<input id="opacity" type="range" data-unit="%" value="45"></label>
+            <select id="blend" aria-label="Blend"><option>normal</option><option>multiply</option><option>screen</option><option>difference</option></select>
+            <label>Offset X<input id="dx" type="range" data-unit="%" min="-100" max="100" value="0"></label>
+            <label>Offset Y<input id="dy" type="range" data-unit="%" min="-100" max="100" value="0"></label>
+            <label>Scale<input id="scale" type="range" data-unit="%" min="10" max="300" value="100"></label>
+            <small>Hold Space to peek</small>
+          </div>
+        </details>
+        <details open><summary data-icon="warning">Issues<span id="count">0</span></summary>
+          <div id="issues"></div>
+          <div id="clear" data-icon="check">No issues reported</div>
+        </details>
+      </aside>
+      <div id="center">
+        <div id="frame" data-bg="Dark">
+          <div id="render"></div>
+          <div id="stage"></div><img id="overlay" hidden alt="Reference">
+          <div id="divider" hidden>
+            <span aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m7 6-4 4 4 4m6-8 4 4-4 4"/></svg></span>
+          </div>
+        </div>
+        <div id="welcome">
+          <svg width="54" height="54" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M24 2 44 13v22L24 46 4 35V13zM4 13l20 11 20-11M24 24v22M14 7l20 11"/></svg>
+          <h1>Drop a GLB to inspect</h1><p>Models open locally in this browser.</p>
+          <button id="browse" data-icon="open">Choose file…</button>
+        </div>
+        <nav class="asset" id="tools">
+          <select id="channel" aria-label="Channel"></select>
+          <select id="backdrop" aria-label="Backdrop"><option>Dark</option><option>Studio</option><option>Transparent</option><option>Desktop</option></select>
+          <select id="view" aria-label="Camera"></select>
+          <button id="cut" data-icon="cut">Cut</button>
+          <div class="slider"><input type="range" data-unit="%" min="-100" max="100" value="0" id="slice" aria-label="Section" hidden></div>
+          <button id="spin" data-icon="spin">Turntable</button>
+          <button id="pin" data-icon="pin">Pin B</button>
+        </nav>
+        <button class="edge" id="leftToggle" data-icon="leftToggle" title="Toggle outliner"></button>
+        <button class="edge" id="rightToggle" data-icon="rightToggle" title="Toggle inspector"></button>
+        <div class="row" id="compare" hidden>
+          <button id="openB" data-icon="open">Open B</button><span id="baseline">Pin or open B</span>
+          <div class="slider"><input type="range" data-unit="%" id="wipe" value="50" aria-label="A/B wipe"></div><span>A</span>
+        </div>
+        <div id="axes" class="asset" aria-hidden="true">
+          <span data-axis="X"></span><span data-axis="Y"></span><span data-axis="Z"></span>
+        </div>
+        <span id="metrics" class="asset"></span>
+      </div>
+      <aside id="right">
+        <nav id="tabs" class="seg">
+          <button class="asset">Object</button>
+          <button class="asset">Material</button>
+          <button class="asset">Rig</button>
+          <button class="asset">Lighting</button>
+          <button>Diagnostics</button>
+        </nav>
+        <section id="Object">
+          <h3>Selection</h3><div class="metrics" id="selection"></div>
+          <h3>Geometry</h3><div class="metrics" id="geometry"></div>
+        </section>
+        <section id="Material">
+          <h3>Material</h3>
+          <select id="materials" aria-label="Material"></select><div class="metrics" id="properties"></div>
+        </section>
+        <section id="Rig">
+          <div id="rig"></div>
+        </section>
+        <section id="Lighting">
+          <h3>Key direction</h3>
+          <div class="lightstage">
+            <button id="dome" aria-label="Light direction, drag or use arrows">
+              <svg viewBox="0 0 160 160" aria-hidden="true">
+                <ellipse cx="80" cy="80" rx="38" ry="79"/>
+                <ellipse cx="80" cy="80" rx="66" ry="79"/>
+                <ellipse cx="80" cy="80" rx="79" ry="25"/>
+                <path d="M80 1v158M1 80h158M12 40Q80 68 148 40M12 120Q80 148 148 120"/>
+              </svg>
+            </button>
+            <div id="angles"></div>
+          </div>
+          <label>Shadows<input type="checkbox" id="shadows" checked></label>
+          <label>Exposure<input type="range" data-unit="%" id="exposure" min="0" max="300" value="100"></label>
+          <label>IBL<input type="range" data-unit="%" id="ibl" min="0" max="300" value="65"></label>
+          <label>Tone<select id="tone"><option>ACES</option><option>AgX</option><option>Neutral</option></select></label>
+        </section>
+        <section id="Diagnostics">
+          <h3>Runtime</h3><div class="metrics" id="runtime"></div>
+          <button id="rust" data-icon="Diagnostics" hidden>Inspect in Rust</button><div id="report"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
 </body>
 </html>
