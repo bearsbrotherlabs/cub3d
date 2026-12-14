@@ -1,0 +1,23 @@
+schema_version = 1
+
+[project]
+name = "Example Studio workspace"
+default_target = "model"
+
+[targets.model]
+type = "asset"
+path = "assets/model.glb"
+
+[targets.live]
+type = "stage"
+url = "http://127.0.0.1:5173"
+
+[capture]
+width = 1280
+height = 720
+
+[references]
+front = "references/front.png"
+
+[outputs]
+directory = "out"

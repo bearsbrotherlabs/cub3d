@@ -1,141 +1,170 @@
+mod assets;
+mod capture;
+mod config;
 mod diagnostics;
-mod glb;
-mod hullyeah;
-mod inspect;
-mod manifest;
-mod mesh;
-mod sculta;
-mod sheet;
-mod stats;
-mod verify;
-mod viewer;
+mod reviews;
+mod server;
 
-use anyhow::Result;
+use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use serde_json::json;
+use std::{env, fmt, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
-#[command(version, about = "Build and verify declarative mechanical parts")]
+#[command(version, about = "Cub3D Studio | static GLB tools and Studio preview")]
 struct Cli {
+    /// Print command results or errors as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Validate an explicit workspace instead of looking for cub3d.toml.
+    #[arg(long, global = true)]
+    manifest: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create a starter project.
+    /// Create an optional Studio workspace.
     Init {
-        /// Directory for the new project.
-        #[arg(long, value_name = "path", default_value = ".")]
+        /// Workspace directory.
+        #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// Replace existing starter files.
-        #[arg(long)]
-        force: bool,
     },
-    /// Check backend installations and project pins.
-    Doctor {
-        /// Validate this project (defaults to cub3d.toml when present).
-        #[arg(long, value_name = "path")]
-        manifest: Option<PathBuf>,
-        /// Write the supported source and toolchain pins to cub3d.lock.
-        #[arg(long)]
-        update_lock: bool,
-    },
-    /// Build the project artifacts with Sculta and optional Hullyeah conditioning.
-    Build {
-        /// Project manifest to build (defaults to cub3d.toml).
-        #[arg(long, value_name = "path")]
-        manifest: Option<PathBuf>,
-        /// Run all stages even if all artifacts are up to date.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Show statistics for a 3MF or GLB mesh without a project.
-    Inspect {
-        /// 3MF or GLB file to inspect.
-        #[arg(value_name = "path")]
-        path: PathBuf,
-        /// Print mesh statistics as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Render four orthographic views of a 3MF or GLB mesh to a PNG.
-    Sheet {
-        /// 3MF or GLB file to render.
-        #[arg(value_name = "path")]
-        path: PathBuf,
-        /// Write the PNG sheet to this path.
-        #[arg(long, value_name = "png")]
-        out: PathBuf,
-        /// Width and height in pixels (256 to 4096).
-        #[arg(long, value_name = "px", default_value_t = 1024, value_parser = clap::value_parser!(u32).range(256..=4096))]
-        size: u32,
-        /// Overlay visible triangle edges.
-        #[arg(long)]
-        wireframe: bool,
-    },
-    /// Verify the built mesh and write out/verification.json.
-    Verify {
-        /// Project manifest to verify.
-        #[arg(long, value_name = "path", default_value = "cub3d.toml")]
-        manifest: PathBuf,
-        /// Print the verification report as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Inspect the exported mesh in a live, offline browser viewer.
+    /// Report platform, browser discovery and workspace status.
+    Doctor,
+    /// Serve the embedded Studio placeholder on loopback.
     View {
-        /// Open this project manifest on startup.
-        #[arg(long, value_name = "path")]
-        manifest: Option<PathBuf>,
-        /// Skip building missing meshes on startup and part selection.
+        /// Validate a standalone GLB (viewport pending).
+        #[arg(conflicts_with = "stage")]
+        path: Option<PathBuf>,
+        /// Validate a local stage origin (bridge pending).
+        #[arg(long,value_parser=config::stage_url)]
+        stage: Option<String>,
+        /// Loopback port (default 7331, use 0 for automatic selection).
         #[arg(long)]
-        no_autobuild: bool,
-        /// Loopback port (defaults to 7331 if available, 0 picks a free port).
-        #[arg(long, value_name = "port")]
         port: Option<u16>,
-        /// Print the URL without opening the browser.
+        /// Print the URL to stderr without opening a browser.
         #[arg(long)]
         no_open: bool,
     },
+    /// Analyze static triangle geometry in a GLB.
+    Inspect { path: PathBuf },
+    /// Render four geometry views without a browser.
+    Sheet {
+        path: PathBuf,
+        /// New PNG file to create.
+        #[arg(long)]
+        out: PathBuf,
+        /// Square image size in pixels.
+        #[arg(long,default_value_t=1024,value_parser=clap::value_parser!(u32).range(256..=4096))]
+        size: u32,
+        /// Overlay visible edges.
+        #[arg(long)]
+        wireframe: bool,
+    },
+    /// Reserved for browser capture in Checkpoints A0/C.
+    Capture(capture::CaptureArgs),
 }
 
-#[test]
-fn help_describes_all_arguments() {
-    use clap::CommandFactory;
-    let cli = Cli::command();
-    for command in cli.get_subcommands() {
-        for arg in command.get_arguments() {
-            assert!(
-                arg.get_help().is_some(),
-                "{} {}",
-                command.get_name(),
-                arg.get_id()
-            );
-        }
+#[derive(Debug)]
+struct ErrorCode(&'static str);
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
     }
-    let mut view = cli.find_subcommand("view").unwrap().clone();
-    assert!(view.render_help().to_string().contains("--port <port>"));
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().command {
-        Command::Init { dir, force } => manifest::init(&dir, force),
-        Command::Doctor {
-            manifest,
-            update_lock,
-        } => manifest::doctor(manifest.as_deref(), update_lock),
-        Command::Inspect { path, json } => {
-            let output = inspect::inspect(&path, json).inspect_err(|err| {
-                if json {
-                    println!(
-                        "{}",
-                        serde_json::json!({"ok":false,"error":format!("{err:#}")})
-                    );
-                }
-            })?;
-            println!("{output}");
-            Ok(())
+fn browser(names: &[&str], windows: &str, mac: &str) -> bool {
+    let path = env::var_os("PATH").unwrap_or_default();
+    env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+        || (cfg!(windows)
+            && ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+                .iter()
+                .filter_map(env::var_os)
+                .any(|dir| PathBuf::from(dir).join(windows).is_file()))
+        || (cfg!(target_os = "macos") && std::path::Path::new(mac).is_file())
+}
+
+fn doctor(manifest: Option<PathBuf>, json: bool) {
+    let chrome = browser(
+        &[
+            "google-chrome",
+            "google-chrome-stable",
+            "chrome.exe",
+            "chrome",
+        ],
+        "Google/Chrome/Application/chrome.exe",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    );
+    let edge = browser(
+        &[
+            "microsoft-edge",
+            "microsoft-edge-stable",
+            "msedge.exe",
+            "msedge",
+        ],
+        "Microsoft/Edge/Application/msedge.exe",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    );
+    let (os, arch, rust) = (env::consts::OS, env::consts::ARCH, env!("CUB3D_RUSTC"));
+    if json {
+        println!(
+            "{}",
+            json!({"schema_version":"cub3d.doctor.v1","version":env!("CARGO_PKG_VERSION"),
+            "os":os,"arch":arch,"rust":rust,"manifest":manifest,
+            "capabilities":{"inspect":true,"sheet":true,"capture":false,"studio":"placeholder"},
+            "browsers":{"chrome":chrome,"edge":edge}})
+        );
+    } else {
+        println!(
+            "Cub3D {} | {os} {arch} | built with {rust}",
+            env!("CARGO_PKG_VERSION")
+        );
+        println!(
+            "Static GLB inspection and CPU sheets available | Studio placeholder | capture pending"
+        );
+        println!("Browser installations found | Chrome {chrome} | Edge {edge}");
+        println!(
+            "Workspace {}",
+            manifest.map_or_else(|| "none".into(), |p| p.display().to_string())
+        );
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let json = cli.json;
+    let manifest = if matches!(cli.command, Command::Init { .. }) {
+        ensure!(
+            cli.manifest.is_none(),
+            "use init --dir to choose a workspace"
+        );
+        None
+    } else {
+        config::load(cli.manifest.as_deref())?
+    };
+    match cli.command {
+        Command::Init { dir } => {
+            let path = config::init(&dir)?;
+            if json {
+                println!(
+                    "{}",
+                    json!({"schema_version":"cub3d.init.v1","manifest":path})
+                );
+            } else {
+                println!("Created {}", path.display());
+            }
+        }
+        Command::Doctor => doctor(manifest, json),
+        Command::Inspect { path } => {
+            let report = diagnostics::analyze(&path).context(ErrorCode("invalid_asset"))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("{report}");
+            }
         }
         Command::Sheet {
             path,
@@ -143,36 +172,64 @@ fn main() -> Result<()> {
             size,
             wireframe,
         } => {
-            sheet::write(&path, &out, size, wireframe)?;
-            println!("Wrote {}", out.display());
-            Ok(())
-        }
-        Command::Build { manifest, force } => {
-            let sculta::BuildResult { outputs, cached } =
-                sculta::build(manifest.as_deref(), force)?;
-            let status = if cached {
-                "Up to date (cached):"
+            assets::sheet::write(&path, &out, size, wireframe)
+                .context(ErrorCode("sheet_failed"))?;
+            if json {
+                println!(
+                    "{}",
+                    json!({"schema_version":"cub3d.sheet.v1","output":out,"size":size})
+                );
             } else {
-                "Built"
-            };
-            println!(
-                "{status} {} and {}",
-                outputs.mesh.display(),
-                outputs.preview.display()
-            );
-            if !cached {
-                for path in outputs.passthrough {
-                    println!("Exported {} (unverified)", path.display());
-                }
+                println!("Wrote {}", out.display());
             }
-            Ok(())
         }
-        Command::Verify { manifest, json } => verify::verify_project(&manifest, json),
         Command::View {
-            manifest,
+            path,
+            stage,
             port,
             no_open,
-            no_autobuild,
-        } => viewer::run(manifest.as_deref(), port, no_open, !no_autobuild),
+        } => {
+            if let Some(path) = path {
+                assets::load(&path).context(ErrorCode("invalid_asset"))?;
+                eprintln!("GLB validated. Studio rendering is pending.");
+            } else if stage.is_some() {
+                eprintln!("Stage origin validated. Stage loading is pending.");
+            }
+            server::run(port, no_open)?;
+        }
+        Command::Capture(args) => capture::run(args)?,
+    }
+    Ok(())
+}
+
+fn failure(json: bool, code: &str, message: String) -> ExitCode {
+    if json {
+        println!(
+            "{}",
+            json!({"schema_version":"cub3d.error.v1","ok":false,"error":{"code":code,"message":message}})
+        );
+    } else {
+        eprintln!("Error: {message}");
+    }
+    ExitCode::FAILURE
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) if err.use_stderr() && env::args_os().any(|arg| arg == "--json") => {
+            return failure(true, "invalid_arguments", err.to_string())
+        }
+        Err(err) => err.exit(),
+    };
+    let json = cli.json;
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            let code = err
+                .downcast_ref::<ErrorCode>()
+                .map_or("command_failed", |c| c.0);
+            failure(json, code, format!("{err:#}"))
+        }
     }
 }

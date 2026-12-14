@@ -1,5 +1,0 @@
-sculta_repo = "https://github.com/wrong-nebula/sculta"
-sculta_commit = "e6abfe4393e367d77213e9663e30d0542ac92b38"
-hullyeah_repo = "https://github.com/wrong-nebula/hullyeah"
-hullyeah_commit = "da43dee73d5c20b9f2c15b2b71158d02223973be"
-rust_toolchain = "1.100.1"

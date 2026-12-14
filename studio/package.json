@@ -1,0 +1,14 @@
+{
+  "name": "cub3d-studio",
+  "private": true,
+  "version": "0.3.0-dev",
+  "license": "MIT OR Apache-2.0",
+  "engines": { "node": "24.14.1" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node -e \"require('node:fs').copyFileSync('index.html', '../src/studio_dist/index.html')\""
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

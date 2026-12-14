@@ -1,0 +1,3 @@
+*.glb binary
+studio/** text eol=lf
+src/studio_dist/** text eol=lf

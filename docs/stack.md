@@ -1,5 +1,7 @@
 # Recommended 3D Stack & References
 
+> **Historical v0.2 CAD guide.** These recommendations apply to [legacy/v0.2-cad](https://github.com/bearsbrotherlabs/cub3d/tree/legacy/v0.2-cad). See the [Studio README](../README.md) for current commands.
+
 Curated, high-craft options for AI agents and developers building 3D assets or 3D web scenes. Prefer these vetted picks over ad-hoc web searches or hand-rolled shaders.
 
 > **Rule of thumb:** Keep the `cub3d` CLI focused on building, conditioning, verifying, and inspecting `.3mf` and `.glb` assets. Use Section A to produce or source asset files, and Section B when assembling live WebGL/WebGPU/Three.js scenes.

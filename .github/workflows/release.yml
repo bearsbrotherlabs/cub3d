@@ -29,19 +29,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
-      - run: cargo test --bins
+      - run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: studio/.node-version
+      - run: npm ci
+        working-directory: studio
+      - run: npm run typecheck
+        working-directory: studio
+      - run: npm run build
+        working-directory: studio
+      - run: git diff --exit-code -- src/studio_dist/
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          tar -czf "cub3d-$TAG-$TARGET.tar.gz" README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.txt \
-            -C "target/$TARGET/release" cub3d
+          mkdir package
+          cp "target/$TARGET/release/cub3d" THIRD_PARTY_NOTICES.txt package/
+          cd package
+          sha256sum cub3d THIRD_PARTY_NOTICES.txt > SHA256SUMS.txt
+          tar -czf "../cub3d-$TAG-$TARGET.tar.gz" cub3d THIRD_PARTY_NOTICES.txt SHA256SUMS.txt
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -LiteralPath "target/$env:TARGET/release/cub3d.exe", "Launch-Cub3D.bat", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.txt" -DestinationPath "cub3d-$env:TAG-$env:TARGET.zip"
+          New-Item -ItemType Directory -Path package
+          Copy-Item -LiteralPath "target/$env:TARGET/release/cub3d.exe", "THIRD_PARTY_NOTICES.txt" -Destination package
+          Set-Location package
+          Get-FileHash -Algorithm SHA256 -LiteralPath "cub3d.exe", "THIRD_PARTY_NOTICES.txt" |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Encoding ascii SHA256SUMS.txt
+          Compress-Archive -LiteralPath "cub3d.exe", "THIRD_PARTY_NOTICES.txt", "SHA256SUMS.txt" -DestinationPath "../cub3d-$env:TAG-$env:TARGET.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: cub3d-${{ matrix.target }}

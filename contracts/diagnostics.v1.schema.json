@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cub3d.diagnostics.v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact",
+    "sha256",
+    "coordinates",
+    "bounds",
+    "analysis",
+    "welding",
+    "glb",
+    "stats",
+    "meshes",
+    "primitives"
+  ],
+  "properties": {
+    "schema_version": { "const": "cub3d.diagnostics.v1" },
+    "artifact": { "type": "string" },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "coordinates": {
+      "type": "object",
+      "required": [
+        "up",
+        "unit",
+        "handedness",
+        "space"
+      ],
+      "properties": {
+        "up": { "const": "Y" },
+        "unit": { "const": "m" },
+        "handedness": { "const": "right" },
+        "space": {
+          "enum": [
+            "world",
+            "local"
+          ]
+        }
+      }
+    },
+    "bounds": {
+      "type": "object",
+      "required": [
+        "min",
+        "max",
+        "unit",
+        "up"
+      ],
+      "properties": {
+        "min": { "$ref": "#/$defs/vec3" },
+        "max": { "$ref": "#/$defs/vec3" },
+        "unit": { "const": "m" },
+        "up": { "const": "Y" }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "required": [
+        "geometry",
+        "materials",
+        "animation"
+      ],
+      "properties": {
+        "geometry": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "materials": {
+          "enum": [
+            "partial",
+            "unsupported"
+          ]
+        },
+        "animation": { "const": "unsupported" }
+      }
+    },
+    "welding": { "const": "per-primitive" },
+    "glb": {
+      "type": "object",
+      "required": [
+        "gltf_version",
+        "has_scene",
+        "node_count",
+        "mesh_count",
+        "primitive_count",
+        "material_count",
+        "skin_count",
+        "morph_target_count",
+        "animation_count",
+        "has_normals",
+        "has_uvs",
+        "uv_out_of_bounds"
+      ],
+      "properties": {
+        "gltf_version": {
+          "type": "string",
+          "pattern": "^2\\.[0-9]+$"
+        },
+        "has_scene": { "type": "boolean" },
+        "node_count": { "$ref": "#/$defs/count" },
+        "mesh_count": { "$ref": "#/$defs/count" },
+        "primitive_count": { "$ref": "#/$defs/count" },
+        "material_count": { "$ref": "#/$defs/count" },
+        "skin_count": { "$ref": "#/$defs/count" },
+        "morph_target_count": { "$ref": "#/$defs/count" },
+        "animation_count": { "$ref": "#/$defs/count" },
+        "has_normals": { "type": "boolean" },
+        "has_uvs": { "type": "boolean" },
+        "uv_out_of_bounds": { "$ref": "#/$defs/count" }
+      }
+    },
+    "stats": { "$ref": "#/$defs/stats" },
+    "meshes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "mesh_index",
+          "stats"
+        ],
+        "properties": {
+          "mesh_index": { "$ref": "#/$defs/count" },
+          "stats": { "$ref": "#/$defs/stats" }
+        }
+      }
+    },
+    "primitives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "mesh_index",
+          "primitive_index",
+          "stats"
+        ],
+        "properties": {
+          "mesh_index": { "$ref": "#/$defs/count" },
+          "primitive_index": { "$ref": "#/$defs/count" },
+          "stats": { "$ref": "#/$defs/stats" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "vec3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "stats": {
+      "type": "object",
+      "required": [
+        "vertices",
+        "triangles",
+        "components",
+        "open_edges",
+        "non_manifold_edges",
+        "inconsistent_winding_edges",
+        "degenerate_triangles"
+      ],
+      "properties": {
+        "vertices": { "$ref": "#/$defs/count" },
+        "triangles": { "$ref": "#/$defs/count" },
+        "components": { "$ref": "#/$defs/count" },
+        "open_edges": { "$ref": "#/$defs/count" },
+        "non_manifold_edges": { "$ref": "#/$defs/count" },
+        "inconsistent_winding_edges": { "$ref": "#/$defs/count" },
+        "degenerate_triangles": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

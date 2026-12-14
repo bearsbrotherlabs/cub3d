@@ -1,0 +1,308 @@
+use anyhow::{ensure, Context, Result};
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const HTML: &[u8] = include_bytes!("../studio_dist/index.html");
+const JS: &[u8] = include_bytes!("../studio_dist/main.js");
+
+pub fn run(port: Option<u16>, no_open: bool) -> Result<()> {
+    let mut server = start_server(port.unwrap_or(7331)).or_else(|err| {
+        if port.is_none()
+            && err
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
+        {
+            start_server(0)
+        } else {
+            Err(err)
+        }
+    })?;
+    let url = server.url();
+    eprintln!("Cub3D Studio: {url}");
+    if !no_open {
+        #[cfg(windows)]
+        let mut open = {
+            let system = std::env::var_os("SystemRoot").context("missing SystemRoot")?;
+            let mut cmd =
+                Command::new(std::path::PathBuf::from(system).join("System32/rundll32.exe"));
+            cmd.arg("url.dll,FileProtocolHandler");
+            cmd
+        };
+        #[cfg(target_os = "macos")]
+        let mut open = Command::new("/usr/bin/open");
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let mut open = Command::new("/usr/bin/xdg-open");
+        if !open
+            .arg(&url)
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            eprintln!("Could not launch browser. Open {url} manually.");
+        }
+    }
+    server.join()
+}
+
+pub struct ViewerServer {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<io::Result<()>>>,
+}
+
+impl ViewerServer {
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn join(&mut self) -> Result<()> {
+        if let Some(worker) = self.worker.take() {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("viewer thread panicked"))??;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ViewerServer {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            self.stop.store(true, Ordering::Release);
+            // Wake the blocking accept without polling an idle listener.
+            let _ = TcpStream::connect(self.addr);
+            let _ = self.join();
+        }
+    }
+}
+
+fn start_server(port: u16) -> Result<ViewerServer> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .with_context(|| format!("cannot bind viewer to 127.0.0.1:{port}"))?;
+    let addr = listener.local_addr()?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = stop.clone();
+    let worker = thread::spawn(move || {
+        // Browsers may preconnect and leave a socket idle. Keep other requests moving.
+        let mut clients: Vec<JoinHandle<()>> = Vec::new();
+        for stream in listener.incoming() {
+            if stopping.load(Ordering::Acquire) {
+                break;
+            }
+            let stream = stream?;
+            clients.retain(|client| !client.is_finished());
+            if clients.len() < 8 {
+                clients.push(thread::spawn(move || {
+                    let _ = serve(stream);
+                }));
+            } else {
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                let _ = respond(
+                    stream,
+                    "503 Service Unavailable",
+                    "text/plain",
+                    b"Studio busy",
+                    "Retry-After: 1\r\n",
+                );
+            }
+        }
+        for client in clients {
+            let _ = client.join();
+        }
+        Ok(())
+    });
+    Ok(ViewerServer {
+        addr,
+        stop,
+        worker: Some(worker),
+    })
+}
+
+struct Headers {
+    request: String,
+    host: String,
+    origin: Option<String>,
+}
+
+fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
+    let mut lines = input.take(16384).lines();
+    let request = lines.next().context("empty request")??;
+    let mut host = None;
+    let mut origin = None;
+    let mut length = None;
+    loop {
+        let line = lines.next().context("incomplete headers")??;
+        if line.is_empty() {
+            break;
+        }
+        let (key, value) = line.split_once(':').context("invalid header")?;
+        let value = value.trim();
+        ensure!(
+            !key.is_empty() && !key.contains(char::is_whitespace),
+            "invalid header name"
+        );
+        match key.to_ascii_lowercase().as_str() {
+            "host" => ensure!(
+                host.replace(value.to_ascii_lowercase()).is_none(),
+                "duplicate host"
+            ),
+            "origin" => ensure!(
+                origin.replace(value.to_ascii_lowercase()).is_none(),
+                "duplicate origin"
+            ),
+            "content-length" => ensure!(
+                length.replace(value.parse::<u64>()?).is_none() && length == Some(0),
+                "unexpected body"
+            ),
+            "transfer-encoding" => anyhow::bail!("unexpected transfer encoding"),
+            _ => (),
+        }
+    }
+    Ok(Headers {
+        request,
+        host: host.context("missing Host")?,
+        origin,
+    })
+}
+
+fn serve(stream: TcpStream) -> Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    let Ok(Headers {
+        request,
+        host,
+        origin,
+    }) = read_headers(&mut BufReader::new(&stream))
+    else {
+        return respond(
+            stream,
+            "400 Bad Request",
+            "text/plain",
+            b"Invalid headers",
+            "",
+        );
+    };
+    let port = stream.local_addr()?.port();
+    if !(host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"))
+        || origin.is_some_and(|o| o != format!("http://{host}"))
+    {
+        return respond(
+            stream,
+            "403 Forbidden",
+            "text/plain",
+            b"Invalid host or origin",
+            "",
+        );
+    }
+    let mut words = request.split_ascii_whitespace();
+    let (Some(method), Some(target), Some("HTTP/1.1" | "HTTP/1.0"), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return respond(
+            stream,
+            "400 Bad Request",
+            "text/plain",
+            b"Invalid request",
+            "",
+        );
+    };
+    if method != "GET" {
+        return respond(
+            stream,
+            "405 Method Not Allowed",
+            "text/plain",
+            b"Use GET",
+            "Allow: GET\r\n",
+        );
+    }
+    // Exact embedded paths only. Never translate a request into a disk path.
+    match target.split('?').next().unwrap_or_default() {
+        "/" | "/index.html" => respond(stream, "200 OK", "text/html; charset=utf-8", HTML, ""),
+        "/main.js" => respond(stream, "200 OK", "text/javascript; charset=utf-8", JS, ""),
+        _ => respond(stream, "404 Not Found", "text/plain", b"Not found", ""),
+    }
+}
+
+fn respond(
+    mut stream: TcpStream,
+    status: &str,
+    mime: &str,
+    bytes: &[u8],
+    headers: &str,
+) -> Result<()> {
+    write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {mime}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
+    stream.write_all(bytes)?;
+    stream.flush()?;
+    if !status.starts_with('2') {
+        // Send EOF before draining a rejected upload. Closing with unread data can reset TCP.
+        stream.shutdown(Shutdown::Write)?;
+        stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let mut buf = [0; 8192];
+        while Instant::now() < deadline {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn get(server: &ViewerServer, request: &str) -> Vec<u8> {
+        let mut stream = TcpStream::connect(server.addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(stream, "{request}\r\n\r\n").unwrap();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn embedded_only_and_shutdown() -> Result<()> {
+        let server = start_server(0)?;
+        let addr = server.addr;
+        assert!(addr.ip().is_loopback());
+        for (path, expected) in [("/", HTML), ("/main.js?v=1", JS)] {
+            let response = get(&server, &format!("GET {path} HTTP/1.1\r\nHost: {addr}"));
+            assert!(response.starts_with(b"HTTP/1.1 200"));
+            assert!(response.ends_with(expected));
+            assert!(String::from_utf8_lossy(&response).contains("Content-Security-Policy"));
+        }
+        for (request, status) in [
+            ("GET / HTTP/1.1\r\nHost: evil", 403),
+            ("GET / HTTP/1.1\r\nHost: ADDR\r\nOrigin: http://evil", 403),
+            ("GET / HTTP/1.1\r\nHost: ADDR\r\nHost: ADDR", 400),
+            (
+                "GET / HTTP/1.1\r\nHost: ADDR\r\nTransfer-Encoding: chunked",
+                400,
+            ),
+            ("POST / HTTP/1.1\r\nHost: ADDR", 405),
+            ("GET /../Cargo.toml HTTP/1.1\r\nHost: ADDR", 404),
+            ("GET /%2e%2e/secret HTTP/1.1\r\nHost: ADDR", 404),
+        ] {
+            let bytes = get(&server, &request.replace("ADDR", &addr.to_string()));
+            assert!(
+                bytes.starts_with(format!("HTTP/1.1 {status}").as_bytes()),
+                "{request}"
+            );
+        }
+        drop(server);
+        Ok(())
+    }
+}
