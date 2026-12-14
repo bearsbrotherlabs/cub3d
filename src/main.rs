@@ -1,14 +1,9 @@
-mod assets;
-mod capture;
-mod config;
-mod diagnostics;
-mod reviews;
-mod server;
+use cub3d::{assets, capture, config, diagnostics, server, ErrorCode};
 
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use serde_json::json;
-use std::{env, fmt, path::PathBuf, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(version, about = "Cub3D Studio | static GLB tools and Studio preview")]
@@ -33,12 +28,12 @@ enum Command {
     },
     /// Report platform, browser discovery and workspace status.
     Doctor,
-    /// Serve the embedded Studio placeholder on loopback.
+    /// Serve the embedded Studio on loopback.
     View {
-        /// Validate a standalone GLB (viewport pending).
+        /// View a standalone GLB.
         #[arg(conflicts_with = "stage")]
         path: Option<PathBuf>,
-        /// Validate a local stage origin (bridge pending).
+        /// Connect a local stage.
         #[arg(long,value_parser=config::stage_url)]
         stage: Option<String>,
         /// Loopback port (default 7331, use 0 for automatic selection).
@@ -63,59 +58,20 @@ enum Command {
         #[arg(long)]
         wireframe: bool,
     },
-    /// Reserved for browser capture in Checkpoints A0/C.
+    /// Capture a local GLB or stage in an isolated headless browser.
     Capture(capture::CaptureArgs),
 }
 
-#[derive(Debug)]
-struct ErrorCode(&'static str);
-impl fmt::Display for ErrorCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-fn browser(names: &[&str], windows: &str, mac: &str) -> bool {
-    let path = env::var_os("PATH").unwrap_or_default();
-    env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .any(|dir| names.iter().any(|name| dir.join(name).is_file()))
-        || (cfg!(windows)
-            && ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
-                .iter()
-                .filter_map(env::var_os)
-                .any(|dir| PathBuf::from(dir).join(windows).is_file()))
-        || (cfg!(target_os = "macos") && std::path::Path::new(mac).is_file())
-}
-
 fn doctor(manifest: Option<PathBuf>, json: bool) {
-    let chrome = browser(
-        &[
-            "google-chrome",
-            "google-chrome-stable",
-            "chrome.exe",
-            "chrome",
-        ],
-        "Google/Chrome/Application/chrome.exe",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    );
-    let edge = browser(
-        &[
-            "microsoft-edge",
-            "microsoft-edge-stable",
-            "msedge.exe",
-            "msedge",
-        ],
-        "Microsoft/Edge/Application/msedge.exe",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    );
+    let chrome = cub3d::chrome().is_some();
+    let edge = cub3d::edge().is_some();
     let (os, arch, rust) = (env::consts::OS, env::consts::ARCH, env!("CUB3D_RUSTC"));
     if json {
         println!(
             "{}",
             json!({"schema_version":"cub3d.doctor.v1","version":env!("CARGO_PKG_VERSION"),
             "os":os,"arch":arch,"rust":rust,"manifest":manifest,
-            "capabilities":{"inspect":true,"sheet":true,"capture":false,"studio":"placeholder"},
+            "capabilities":{"inspect":true,"sheet":true,"capture":capture::browser_path().is_ok(),"studio":"A0"},
             "browsers":{"chrome":chrome,"edge":edge}})
         );
     } else {
@@ -124,7 +80,7 @@ fn doctor(manifest: Option<PathBuf>, json: bool) {
             env!("CARGO_PKG_VERSION")
         );
         println!(
-            "Static GLB inspection and CPU sheets available | Studio placeholder | capture pending"
+            "Static GLB inspection and CPU sheets available | Studio A0 | capture requires Chrome or Edge"
         );
         println!("Browser installations found | Chrome {chrome} | Edge {edge}");
         println!(
@@ -189,15 +145,10 @@ fn run(cli: Cli) -> Result<()> {
             port,
             no_open,
         } => {
-            if let Some(path) = path {
-                assets::load(&path).context(ErrorCode("invalid_asset"))?;
-                eprintln!("GLB validated. Studio rendering is pending.");
-            } else if stage.is_some() {
-                eprintln!("Stage origin validated. Stage loading is pending.");
-            }
-            server::run(port, no_open)?;
+            let content = server::Content::new(path.as_deref(), stage.as_deref(), None)?;
+            server::run(port, no_open, content)?;
         }
-        Command::Capture(args) => capture::run(args)?,
+        Command::Capture(args) => capture::run(args, json)?,
     }
     Ok(())
 }

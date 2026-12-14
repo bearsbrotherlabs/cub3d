@@ -213,23 +213,61 @@ fn workspace_and_doctor() -> Result<()> {
 }
 
 #[test]
-fn capture_stub_and_stage_rejection() -> Result<()> {
+fn capture_validation_and_stage_rejection() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let e = report(
         dir.path(),
         &["capture", "model.glb", "--out", "captures"],
         false,
     );
-    assert_eq!(e["error"]["code"], "not_implemented");
+    assert_eq!(e["error"]["code"], "invalid_asset");
     assert!(!dir.path().join("captures").exists());
-    for command in ["view", "capture"] {
-        let e = report(
-            dir.path(),
-            &[command, "--stage", "http://example.org:80"],
-            false,
-        );
+    for args in [
+        &["view", "--stage", "http://example.org:80"][..],
+        &[
+            "capture",
+            "--stage",
+            "http://example.org:80",
+            "--out",
+            "out",
+        ],
+        &["capture", "--out", "out"],
+        &[
+            "capture",
+            "model.glb",
+            "--stage",
+            "http://localhost:1234",
+            "--out",
+            "out",
+        ],
+        &["capture", "model.glb", "--out", "out", "--width", "0"],
+        &["capture", "model.glb", "--out", "out", "--height", "4097"],
+        &["capture", "model.glb", "--out", "out", "--bg", "blue"],
+        &["capture", "model.glb", "--out", "out", "--seed", "-1"],
+        &["capture", "model.glb", "--out", "out", "--warmup", "121"],
+    ] {
+        let e = report(dir.path(), args, false);
         assert_eq!(e["error"]["code"], "invalid_arguments");
     }
+    fs::copy("fixtures/malformed.glb", dir.path().join("bad.glb"))?;
+    fs::copy("fixtures/triangle.glb", dir.path().join("model.glb"))?;
+    for (asset, out, code) in [
+        ("bad.glb", "out", "invalid_asset"),
+        ("model.glb", "../escape", "unsafe_output"),
+        ("model.glb", "model.glb", "unsafe_output"),
+        ("model.glb", "out", "browser_not_found"),
+    ] {
+        let result = Command::new(BIN)
+            .current_dir(dir.path())
+            .env("CUB3D_BROWSER_BIN", dir.path().join("missing.exe"))
+            .args(["capture", asset, "--out", out, "--json"])
+            .output()?;
+        assert!(!result.status.success() && result.stderr.is_empty());
+        let error: Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(error["schema_version"], "cub3d.error.v1");
+        assert_eq!(error["error"]["code"], code);
+    }
+    assert!(!dir.path().join("out").exists());
     Ok(())
 }
 

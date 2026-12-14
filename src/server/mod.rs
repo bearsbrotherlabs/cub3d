@@ -14,14 +14,62 @@ use std::{
 const HTML: &[u8] = include_bytes!("../studio_dist/index.html");
 const JS: &[u8] = include_bytes!("../studio_dist/main.js");
 
-pub fn run(port: Option<u16>, no_open: bool) -> Result<()> {
-    let mut server = start_server(port.unwrap_or(7331)).or_else(|err| {
+use crate::{assets, capture::Settings, config, ErrorCode};
+use std::path::Path;
+
+pub struct Content {
+    config: Vec<u8>,
+    asset: Option<Vec<u8>>,
+    stage: Option<String>,
+}
+
+impl Content {
+    pub fn new(
+        path: Option<&Path>,
+        stage: Option<&str>,
+        settings: Option<&Settings>,
+    ) -> Result<Self> {
+        ensure!(path.is_none() || stage.is_none(), "choose a single target");
+        let stage = stage
+            .map(config::stage_url)
+            .transpose()
+            .map_err(anyhow::Error::msg)?;
+        let asset = path
+            .map(|p| assets::load_bytes(p).map(|(_, bytes)| bytes))
+            .transpose()
+            .context(ErrorCode("invalid_asset"))?;
+        let mode = if asset.is_some() {
+            "asset"
+        } else if stage.is_some() {
+            "stage"
+        } else {
+            "empty"
+        };
+        let mut data =
+            serde_json::to_value(settings.unwrap_or(&Settings::for_target(asset.is_some())))?;
+        data["mode"] = mode.into();
+        data["url"] = serde_json::to_value(&stage)?;
+        data["headless"] = settings.is_some().into();
+        Ok(Self {
+            config: serde_json::to_vec(&data)?,
+            asset,
+            stage,
+        })
+    }
+    pub fn asset_hash(&self) -> Option<String> {
+        self.asset.as_deref().map(config::sha256)
+    }
+}
+
+pub fn run(port: Option<u16>, no_open: bool, content: Content) -> Result<()> {
+    let content = Arc::new(content);
+    let mut server = start_server(port.unwrap_or(7331), content.clone()).or_else(|err| {
         if port.is_none()
             && err
                 .downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
         {
-            start_server(0)
+            start_server(0, content)
         } else {
             Err(err)
         }
@@ -85,7 +133,7 @@ impl Drop for ViewerServer {
     }
 }
 
-fn start_server(port: u16) -> Result<ViewerServer> {
+pub fn start_server(port: u16, content: Arc<Content>) -> Result<ViewerServer> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .with_context(|| format!("cannot bind viewer to 127.0.0.1:{port}"))?;
     let addr = listener.local_addr()?;
@@ -102,8 +150,9 @@ fn start_server(port: u16) -> Result<ViewerServer> {
             let stream = stream?;
             clients.retain(|client| !client.is_finished());
             if clients.len() < 8 {
+                let content = content.clone();
                 clients.push(thread::spawn(move || {
-                    let _ = serve(stream);
+                    let _ = serve(stream, &content);
                 }));
             } else {
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -175,7 +224,7 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
     })
 }
 
-fn serve(stream: TcpStream) -> Result<()> {
+fn serve(stream: TcpStream, content: &Content) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let Ok(Headers {
@@ -227,7 +276,20 @@ fn serve(stream: TcpStream) -> Result<()> {
     }
     // Exact embedded paths only. Never translate a request into a disk path.
     match target.split('?').next().unwrap_or_default() {
-        "/" | "/index.html" => respond(stream, "200 OK", "text/html; charset=utf-8", HTML, ""),
+        "/" | "/index.html" => {
+            let frame = content.stage.as_deref().unwrap_or("'none'");
+            let policy = format!("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' blob:; img-src blob:; frame-src {frame}; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: origin\r\n");
+            respond(stream, "200 OK", "text/html; charset=utf-8", HTML, &policy)
+        }
+        "/api/config" => respond(stream, "200 OK", "application/json", &content.config, ""),
+        "/api/asset" if content.asset.is_some() => respond(
+            stream,
+            "200 OK",
+            "model/gltf-binary",
+            content.asset.as_deref().unwrap(),
+            "",
+        ),
+
         "/main.js" => respond(stream, "200 OK", "text/javascript; charset=utf-8", JS, ""),
         _ => respond(stream, "404 Not Found", "text/plain", b"Not found", ""),
     }
@@ -240,7 +302,12 @@ fn respond(
     bytes: &[u8],
     headers: &str,
 ) -> Result<()> {
-    write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {mime}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
+    let csp = if mime.starts_with("text/html") {
+        ""
+    } else {
+        "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\n"
+    };
+    write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {mime}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\n{csp}Cross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", bytes.len())?;
     stream.write_all(bytes)?;
     stream.flush()?;
     if !status.starts_with('2') {
@@ -274,8 +341,53 @@ mod tests {
     }
 
     #[test]
+    fn exact_target_routes_and_policy() -> Result<()> {
+        let path = Path::new("fixtures/textured-pbr.glb");
+        for stage in [false, true] {
+            let content = Content::new(
+                (!stage).then_some(path),
+                stage.then_some("http://localhost:5173"),
+                None,
+            )?;
+            let server = start_server(0, Arc::new(content))?;
+            let request = |p: &str| {
+                get(
+                    &server,
+                    &format!("GET {p} HTTP/1.1\r\nHost: {}", server.addr),
+                )
+            };
+            let config = String::from_utf8(request("/api/config"))?;
+            let data: serde_json::Value =
+                serde_json::from_str(config.split_once("\r\n\r\n").unwrap().1)?;
+            assert_eq!(data["mode"], if stage { "stage" } else { "asset" });
+            assert_eq!(data["background"], "transparent");
+            let asset = request("/api/asset");
+            let html = String::from_utf8(request("/"))?;
+            if stage {
+                assert!(asset.starts_with(b"HTTP/1.1 404"));
+                assert!(html.contains("frame-src http://localhost:5173;"));
+                assert_eq!(data["url"], "http://localhost:5173");
+            } else {
+                assert!(html.contains("frame-src 'none';"));
+                assert!(
+                    asset.starts_with(b"HTTP/1.1 200") && asset.ends_with(&std::fs::read(path)?)
+                );
+            }
+            for bad in [
+                "/api/asset/",
+                "/api/asset/../config",
+                "/api/diagnostics",
+                "/api/reviews",
+            ] {
+                assert!(request(bad).starts_with(b"HTTP/1.1 404"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn embedded_only_and_shutdown() -> Result<()> {
-        let server = start_server(0)?;
+        let server = start_server(0, Arc::new(Content::new(None, None, None)?))?;
         let addr = server.addr;
         assert!(addr.ip().is_loopback());
         for (path, expected) in [("/", HTML), ("/main.js?v=1", JS)] {

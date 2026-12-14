@@ -1,0 +1,10 @@
+{
+  "protocol": "cub3d.stage.v2",
+  "sessionId": "session-1",
+  "requestId": 1,
+  "kind": "request",
+  "op": "reset",
+  "data": {
+    "seed": 42
+  }
+}

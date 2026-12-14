@@ -1,0 +1,389 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cub3d.stage.v1",
+  "$defs": {
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "azimuth": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "elevation": {
+          "type": "number",
+          "minimum": -89,
+          "maximum": 89
+        },
+        "zoom": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        }
+      },
+      "required": [
+        "azimuth",
+        "elevation",
+        "zoom"
+      ],
+      "additionalProperties": false
+    },
+    "coordinates": {
+      "type": "object",
+      "properties": {
+        "up": {
+          "enum": [
+            "Y",
+            "Z"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "m",
+            "cm",
+            "mm"
+          ]
+        },
+        "handedness": {
+          "const": "right"
+        },
+        "space": {
+          "enum": [
+            "local",
+            "world"
+          ]
+        }
+      },
+      "required": [
+        "up",
+        "unit",
+        "handedness",
+        "space"
+      ],
+      "additionalProperties": false
+    },
+    "description": {
+      "type": "object",
+      "properties": {
+        "coordinates": {
+          "$ref": "#/$defs/coordinates"
+        },
+        "renderer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "backend": {
+          "enum": [
+            "WebGPU",
+            "WebGL2"
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 7,
+          "maxItems": 7,
+          "items": {
+            "enum": [
+              "describe",
+              "listObjects",
+              "setCamera",
+              "reset",
+              "setTime",
+              "applyPatch",
+              "waitFrameReady"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "coordinates",
+        "renderer",
+        "backend",
+        "operations"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "describe"
+        },
+        "data": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "listObjects"
+        },
+        "data": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "setCamera"
+        },
+        "data": {
+          "$ref": "#/$defs/camera"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "reset"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "seed"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "setTime"
+        },
+        "data": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "applyPatch"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "visible"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "request"
+        },
+        "op": {
+          "const": "waitFrameReady"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "requestId"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "op": {
+          "const": "describe"
+        },
+        "data": {
+          "$ref": "#/$defs/description"
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "op": {
+          "const": "listObjects"
+        },
+        "data": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4096,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "op": {
+          "enum": [
+            "setCamera",
+            "reset",
+            "setTime",
+            "applyPatch"
+          ]
+        },
+        "data": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "op": {
+          "const": "waitFrameReady"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "ready": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "ready"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "event"
+        },
+        "op": {
+          "enum": [
+            "state",
+            "signals",
+            "metrics"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "maxProperties": 128,
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "event"
+        },
+        "op": {
+          "enum": [
+            "error",
+            "marker"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "const": "cub3d.stage.v1"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "requestId": {
+      "$ref": "#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "request",
+        "result",
+        "event"
+      ]
+    },
+    "op": {
+      "type": "string"
+    },
+    "data": {}
+  },
+  "required": [
+    "protocol",
+    "sessionId",
+    "requestId",
+    "kind",
+    "op",
+    "data"
+  ],
+  "additionalProperties": false
+}

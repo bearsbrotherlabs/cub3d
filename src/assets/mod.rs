@@ -22,6 +22,11 @@ pub struct PrimitiveRange {
 }
 
 pub fn load(path: &Path) -> Result<(glb::GlbMesh, String)> {
+    let (glb, bytes) = load_bytes(path)?;
+    Ok((glb, crate::config::sha256(&bytes)))
+}
+
+pub fn load_bytes(path: &Path) -> Result<(glb::GlbMesh, Vec<u8>)> {
     ensure!(
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("glb")),
@@ -30,5 +35,5 @@ pub fn load(path: &Path) -> Result<(glb::GlbMesh, String)> {
     let bytes = crate::config::read_limited(path, 64 * 1024 * 1024)?;
     let glb = glb::parse(&bytes).with_context(|| format!("cannot parse {}", path.display()))?;
     ensure!(!glb.mesh.triangles.is_empty(), "GLB contains no triangles");
-    Ok((glb, crate::config::sha256(&bytes)))
+    Ok((glb, bytes))
 }

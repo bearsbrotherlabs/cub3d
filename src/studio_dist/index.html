@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cub3D Studio</title>
   <style>
-    :root { color-scheme: dark; background: #141820; color: #e0ebf5; font: 16px/1.6 system-ui; }
-    main { max-width: 38rem; margin: 18vh auto; padding: 2rem; }
-    small, code { color: #8bd9d0; }
-    h1 { margin: .25rem 0; }
+    html, body, canvas, iframe { width: 100%; height: 100%; margin: 0; background: transparent; border: 0; display: block; overflow: hidden; }
+    main { display: none; }
+    .empty { display: grid; place-items: center; background: #141820; color: #e0ebf5; font: 16px/1.6 system-ui; }
+    .empty main { display: block; }
+    code { color: #8bd9d0; }
   </style>
   <script type="module" src="/main.js"></script>
 </head>
 <body>
   <main>
-    <small>v0.3 / Pre-A0</small>
     <h1>Cub3D Studio</h1>
-    <p>The 3D viewport is in development. Inspect a GLB or render a geometry preview from your terminal.</p>
-    <pre><code id="commands"></code></pre>
+    <p>Open a GLB or connect a local stage from the terminal.</p>
+    <pre><code>cub3d view model.glb
+cub3d view --stage http://localhost:5173</code></pre>
   </main>
 </body>
 </html>

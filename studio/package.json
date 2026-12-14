@@ -1,14 +1,22 @@
 {
   "name": "cub3d-studio",
   "private": true,
+  "type": "module",
   "version": "0.3.0-dev",
   "license": "MIT OR Apache-2.0",
-  "engines": { "node": "24.14.1" },
+  "engines": {
+    "node": "24.14.1"
+  },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "tsc && node -e \"require('node:fs').copyFileSync('index.html', '../src/studio_dist/index.html')\""
+    "typecheck": "tsc --noEmit && node contracts.mjs",
+    "build": "node build.mjs"
   },
   "devDependencies": {
+    "@types/three": "0.180.0",
+    "ajv": "8.18.0",
+    "rollup": "4.59.0",
+    "terser": "5.51.4",
+    "three": "0.180.0",
     "typescript": "5.9.3"
   }
 }

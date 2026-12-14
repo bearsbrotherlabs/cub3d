@@ -103,10 +103,12 @@ pub fn stage_url(url: &str) -> std::result::Result<String, String> {
     let port = url
         .strip_prefix("http://127.0.0.1:")
         .or_else(|| url.strip_prefix("http://localhost:"));
-    if port.is_some_and(|p| {
-        p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0)
-    }) {
-        Ok(url.to_owned())
+    if let Some(n) = port
+        .filter(|p| p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|n| *n != 0)
+    {
+        Ok(format!("{}:{n}", url.rsplit_once(':').unwrap().0))
     } else {
         Err("expected http://127.0.0.1:<port> or http://localhost:<port>".into())
     }
@@ -119,7 +121,7 @@ struct Workspace {
     targets: BTreeMap<String, Target>,
     references: BTreeMap<String, PathBuf>,
     outputs: Outputs,
-    // Reserved capture settings are inert until the capture checkpoint.
+    // A0 uses explicit CLI settings only.
     #[serde(rename = "capture")]
     _capture: toml::Table,
 }

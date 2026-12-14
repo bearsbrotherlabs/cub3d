@@ -1,8 +1,88 @@
 Cub3D Studio 0.3.0-dev | Third-party notices
 
 Cub3D code, fixtures and embedded Studio sources are MIT OR Apache-2.0.
-The Studio build uses TypeScript 5.9.3 (Apache-2.0) only during development.
-No third-party JavaScript is bundled.
+JavaScript inventory from studio/package-lock.json
+
+@dimforge/rapier3d-compat 0.12.0 | Apache-2.0 | development only
+@jridgewell/gen-mapping 0.3.13 | MIT | development only
+@jridgewell/resolve-uri 3.1.3 | MIT | development only
+@jridgewell/source-map 0.3.11 | MIT | development only
+@jridgewell/sourcemap-codec 1.6.0 | MIT | development only
+@jridgewell/trace-mapping 0.3.31 | MIT | development only
+@rollup/rollup-android-arm-eabi 4.59.0 | MIT | development only
+@rollup/rollup-android-arm64 4.59.0 | MIT | development only
+@rollup/rollup-darwin-arm64 4.59.0 | MIT | development only
+@rollup/rollup-darwin-x64 4.59.0 | MIT | development only
+@rollup/rollup-freebsd-arm64 4.59.0 | MIT | development only
+@rollup/rollup-freebsd-x64 4.59.0 | MIT | development only
+@rollup/rollup-linux-arm-gnueabihf 4.59.0 | MIT | development only
+@rollup/rollup-linux-arm-musleabihf 4.59.0 | MIT | development only
+@rollup/rollup-linux-arm64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-arm64-musl 4.59.0 | MIT | development only
+@rollup/rollup-linux-loong64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-loong64-musl 4.59.0 | MIT | development only
+@rollup/rollup-linux-ppc64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-ppc64-musl 4.59.0 | MIT | development only
+@rollup/rollup-linux-riscv64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-riscv64-musl 4.59.0 | MIT | development only
+@rollup/rollup-linux-s390x-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-x64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-linux-x64-musl 4.59.0 | MIT | development only
+@rollup/rollup-openbsd-x64 4.59.0 | MIT | development only
+@rollup/rollup-openharmony-arm64 4.59.0 | MIT | development only
+@rollup/rollup-win32-arm64-msvc 4.59.0 | MIT | development only
+@rollup/rollup-win32-ia32-msvc 4.59.0 | MIT | development only
+@rollup/rollup-win32-x64-gnu 4.59.0 | MIT | development only
+@rollup/rollup-win32-x64-msvc 4.59.0 | MIT | development only
+@tweenjs/tween.js 23.1.3 | MIT | development only
+@types/estree 1.0.8 | MIT | development only
+@types/stats.js 0.17.4 | MIT | development only
+@types/three 0.180.0 | MIT | development only
+@types/webxr 0.5.24 | MIT | development only
+@webgpu/types 0.1.74 | BSD-3-Clause | development only
+acorn 8.19.2 | MIT | development only
+ajv 8.18.0 | MIT | development only
+buffer-from 1.1.2 | MIT | development only
+commander 2.20.3 | MIT | development only
+fast-deep-equal 3.1.3 | MIT | development only
+fast-uri 3.1.9 | BSD-3-Clause | development only
+fflate 0.8.4 | MIT | development only
+fsevents 2.3.3 | MIT | development only
+json-schema-traverse 1.0.0 | MIT | development only
+meshoptimizer 0.22.0 | MIT | development only
+require-from-string 2.0.2 | MIT | development only
+rollup 4.59.0 | MIT | development only
+source-map 0.6.1 | BSD-3-Clause | development only
+source-map-support 0.5.21 | MIT | development only
+terser 5.51.4 | BSD-2-Clause | development only
+three 0.180.0 | MIT | bundled
+typescript 5.9.3 | Apache-2.0 | development only
+
+Three.js from https://registry.npmjs.org/three/-/three-0.180.0.tgz
+Studio bundles Three.js and GLTFLoader. Tidal Field vendors the original
+three.core.min.js and three.webgpu.min.js modules and LICENSE.
+
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 Cub3D binary distribution (MIT option)
 
@@ -72,6 +152,11 @@ anyhow 1.0.105
   Source: https://github.com/dtolnay/anyhow
   Selected: MIT
 
+base64 0.22.1
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/marshallpierce/rust-base64
+  Selected: MIT
+
 bitflags 1.3.2
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/bitflags/bitflags
@@ -85,6 +170,11 @@ bitflags 2.13.2
 block-buffer 0.10.4
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/RustCrypto/utils
+  Selected: MIT
+
+bytes 1.12.2
+  SPDX: MIT
+  Source: https://github.com/tokio-rs/bytes
   Selected: MIT
 
 cfg-if 1.0.5
@@ -132,6 +222,11 @@ crypto-common 0.1.7
   Source: https://github.com/RustCrypto/traits
   Selected: MIT
 
+data-encoding 2.11.1
+  SPDX: MIT
+  Source: https://github.com/ia0/data-encoding
+  Selected: MIT
+
 digest 0.10.7
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/RustCrypto/traits
@@ -167,6 +262,11 @@ generic-array 0.14.7
   Source: https://github.com/fizyk20/generic-array.git
   Selected: MIT
 
+getrandom 0.3.4
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/rust-random/getrandom
+  Selected: MIT
+
 getrandom 0.4.4
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/rust-random/getrandom
@@ -180,6 +280,16 @@ hashbrown 0.17.2
 heck 0.5.0
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/withoutboats/heck
+  Selected: MIT
+
+http 1.6.0
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/hyperium/http
+  Selected: MIT
+
+httparse 1.10.1
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/seanmonstar/httparse
   Selected: MIT
 
 indexmap 2.15.0
@@ -205,6 +315,11 @@ libc 0.2.191
 linux-raw-sys 0.12.1
   SPDX: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   Source: https://github.com/sunfishcode/linux-raw-sys
+  Selected: MIT
+
+log 0.4.35
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/rust-lang/log
   Selected: MIT
 
 memchr 2.8.4
@@ -237,6 +352,11 @@ png 0.17.16
   Source: https://github.com/image-rs/image-png
   Selected: MIT
 
+ppv-lite86 0.2.21
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/cryptocorrosion/cryptocorrosion
+  Selected: MIT
+
 proc-macro2 1.0.107
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/dtolnay/proc-macro2
@@ -247,9 +367,29 @@ quote 1.0.47
   Source: https://github.com/dtolnay/quote
   Selected: MIT
 
+r-efi 5.3.0
+  SPDX: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+  Source: https://github.com/r-efi/r-efi
+  Selected: MIT
+
 r-efi 7.2.0
   SPDX: MIT OR Apache-2.0 OR LGPL-2.1-or-later
   Source: https://github.com/r-efi/r-efi
+  Selected: MIT
+
+rand 0.9.5
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/rust-random/rand
+  Selected: MIT
+
+rand_chacha 0.9.0
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/rust-random/rand
+  Selected: MIT
+
+rand_core 0.9.5
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/rust-random/rand
   Selected: MIT
 
 rustix 1.1.6
@@ -282,6 +422,11 @@ serde_spanned 1.1.3
   Source: https://github.com/toml-rs/toml
   Selected: MIT
 
+sha1 0.10.7
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/RustCrypto/hashes
+  Selected: MIT
+
 sha2 0.10.9
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/RustCrypto/hashes
@@ -297,6 +442,11 @@ strsim 0.11.1
   Source: https://github.com/rapidfuzz/strsim-rs
   Selected: MIT
 
+syn 2.0.119
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/dtolnay/syn
+  Selected: MIT
+
 syn 3.0.10
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/dtolnay/syn
@@ -305,6 +455,16 @@ syn 3.0.10
 tempfile 3.27.0
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/Stebalien/tempfile
+  Selected: MIT
+
+thiserror 2.0.21
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/dtolnay/thiserror
+  Selected: MIT
+
+thiserror-impl 2.0.21
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/dtolnay/thiserror
   Selected: MIT
 
 toml 0.9.12+spec-1.1.0
@@ -327,6 +487,11 @@ toml_writer 1.2.0+spec-1.1.0
   Source: https://github.com/toml-rs/toml
   Selected: MIT
 
+tungstenite 0.29.0
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/snapview/tungstenite-rs
+  Selected: MIT
+
 typenum 1.20.1
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/paholg/typenum
@@ -347,9 +512,9 @@ version_check 0.9.5
   Source: https://github.com/SergioBenitez/version_check
   Selected: MIT
 
-windows-link 0.2.1
-  SPDX: MIT OR Apache-2.0
-  Source: https://github.com/microsoft/windows-rs
+wasip2 1.0.4+wasi-0.2.12
+  SPDX: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  Source: https://github.com/bytecodealliance/wasi-rs
   Selected: MIT
 
 windows-link 0.101.0
@@ -357,12 +522,17 @@ windows-link 0.101.0
   Source: https://github.com/microsoft/windows-rs
   Selected: MIT
 
-windows-sys 0.61.2
+windows-link 0.2.1
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/microsoft/windows-rs
   Selected: MIT
 
 windows-sys 0.101.0
+  SPDX: MIT OR Apache-2.0
+  Source: https://github.com/microsoft/windows-rs
+  Selected: MIT
+
+windows-sys 0.61.2
   SPDX: MIT OR Apache-2.0
   Source: https://github.com/microsoft/windows-rs
   Selected: MIT
@@ -375,6 +545,21 @@ winnow 0.7.15
 winnow 1.0.5
   SPDX: MIT
   Source: https://github.com/winnow-rs/winnow
+  Selected: MIT
+
+wit-bindgen 0.57.1
+  SPDX: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  Source: https://github.com/bytecodealliance/wit-bindgen
+  Selected: MIT
+
+zerocopy 0.8.66
+  SPDX: BSD-2-Clause OR Apache-2.0 OR MIT
+  Source: https://github.com/google/zerocopy
+  Selected: MIT
+
+zerocopy-derive 0.8.66
+  SPDX: BSD-2-Clause OR Apache-2.0 OR MIT
+  Source: https://github.com/google/zerocopy
   Selected: MIT
 
 zlib-rs 0.6.9
@@ -1380,3 +1565,428 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
+
+base64-0.22.1
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Alice Maz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+bytes-1.12.2
+
+Copyright (c) 2018 Carl Lerche
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+data-encoding-2.11.1
+
+The MIT License (MIT)
+
+Copyright (c) 2015-2020 Julien Cretin
+Copyright (c) 2017-2020 Google Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+getrandom-0.3.4
+
+Copyright (c) 2018-2025 The rust-random Project Developers
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+http-1.6.0
+
+Copyright (c) 2017 http-rs authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+httparse-1.10.1
+
+Copyright (c) 2015-2025 Sean McArthur
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+log-0.4.35
+
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+ppv-lite86-0.2.21
+
+Copyright (c) 2019 The CryptoCorrosion Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+r-efi-5.3.0
+
+LICENSE:
+        This project is triple-licensed under the MIT License, the Apache
+        License, Version 2.0, and the GNU Lesser General Public License,
+        Version 2.1+.
+
+AUTHORS-MIT:
+        Permission is hereby granted, free of charge, to any person obtaining a
+        copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be included
+        in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+        OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+        IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+        CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+        TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+        SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+AUTHORS-ASL:
+        Licensed under the Apache License, Version 2.0 (the "License");
+        you may not use this file except in compliance with the License.
+        You may obtain a copy of the License at
+
+                http://www.apache.org/licenses/LICENSE-2.0
+
+        Unless required by applicable law or agreed to in writing, software
+        distributed under the License is distributed on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        See the License for the specific language governing permissions and
+        limitations under the License.
+
+AUTHORS-LGPL:
+        This program is free software; you can redistribute it and/or modify it
+        under the terms of the GNU Lesser General Public License as published
+        by the Free Software Foundation; either version 2.1 of the License, or
+        (at your option) any later version.
+
+        This program is distributed in the hope that it will be useful, but
+        WITHOUT ANY WARRANTY; without even the implied warranty of
+        MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+        Lesser General Public License for more details.
+
+        You should have received a copy of the GNU Lesser General Public License
+        along with this program; If not, see <http://www.gnu.org/licenses/>.
+
+COPYRIGHT: (ordered alphabetically)
+        Copyright (C) 2017-2023 Red Hat, Inc.
+        Copyright (C) 2019-2023 Microsoft Corporation
+        Copyright (C) 2022-2023 David Rheinsberg
+
+AUTHORS: (ordered alphabetically)
+        Alex James <theracermaster@gmail.com>
+        Ayush Singh <ayushsingh1325@gmail.com>
+        Boris-Chengbiao Zhou <bobo1239@web.de>
+        Bret Barkelew <bret@corthon.com>
+        Christopher Zurcher <christopher.zurcher@microsoft.com>
+        David Rheinsberg <david@readahead.eu>
+        Dmitry Mostovenko <trueberserker@gmail.com>
+        Hiroki Tokunaga <tokusan441@gmail.com>
+        Joe Richey <joerichey@google.com>
+        John Schock <joschock@microsoft.com>
+        Michael Kubacki <michael.kubacki@microsoft.com>
+        Oliver Smith-Denny <osde@microsoft.com>
+        Richard Wiedenhöft <richard@wiedenhoeft.xyz>
+        Rob Bradford <robert.bradford@intel.com>, <rbradford@rivosinc.com>
+        Tom Gundersen <teg@jklm.no>
+        Trevor Gross <tmgross@umich.edu>
+
+rand-0.9.5, rand_chacha-0.9.0, rand_core-0.9.5
+
+Copyright 2018 Developers of the Rand project
+Copyright (c) 2014 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+sha1-0.10.7
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+syn-2.0.119, thiserror-2.0.21, thiserror-impl-2.0.21, wasip2-1.0.4+wasi-0.2.12, wit-bindgen-0.57.1
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+tungstenite-0.29.0
+
+Copyright (c) 2017 Alexey Galakhov
+Copyright (c) 2016 Jason Housley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+zerocopy-0.8.66, zerocopy-derive-0.8.66
+
+Copyright 2023 The Fuchsia Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

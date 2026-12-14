@@ -1,0 +1,37 @@
+{
+  "schema_version": "cub3d.capture.v1",
+  "provenance": {
+    "cub3d": "0.3.0-dev",
+    "browser": "Chrome/143",
+    "protocol": "cub3d.stage.v1"
+  },
+  "target": {
+    "mode": "stage",
+    "url": "http://localhost:5173"
+  },
+  "width": 1280,
+  "height": 720,
+  "background": "transparent",
+  "seed": 42,
+  "warmup_frames": 4,
+  "renderer": "Three.js r180",
+  "backend": "WebGPU",
+  "coordinates": {
+    "up": "Y",
+    "unit": "m",
+    "handedness": "right",
+    "space": "world"
+  },
+  "outputs": [
+    {
+      "view": {
+        "azimuth": 24,
+        "elevation": 15,
+        "zoom": 1
+      },
+      "time": 0,
+      "path": "../source.glb",
+      "sha256": "bad"
+    }
+  ]
+}

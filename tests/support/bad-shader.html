@@ -1,0 +1,14 @@
+<!doctype html>
+<canvas></canvas>
+<script>
+addEventListener("message", event => {
+  if (event.source !== parent || event.origin !== new URL(document.referrer).origin) return;
+  const gl = document.querySelector("canvas").getContext("webgl2");
+  const shader = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(shader, "deliberately invalid");
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    parent.postMessage({ ...event.data, kind: "event", op: "error", data: "shader failed to compile" }, event.origin);
+  }
+});
+</script>
