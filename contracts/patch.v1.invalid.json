@@ -1,0 +1,10 @@
+{
+  "schema_version": "cub3d.patch.v2",
+  "revision": -1,
+  "baseline": {
+    "particleCount": 5775
+  },
+  "active": {
+    "particleCount": 4000
+  }
+}

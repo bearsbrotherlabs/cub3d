@@ -32,7 +32,9 @@ fn uninstall_independence() -> Result<()> {
     assert!(public[2].contains("from\"./three.core.min.js\""));
     assert!(public[1].contains("window === parent") && public[1].contains("setAnimationLoop"));
     for source in &public[..2] {
-        let plain = source.replace("cub3d.stage.v1", "");
+        let plain = source
+            .replace("cub3d.stage.v1", "")
+            .replace("cub3d.patch.v1", "");
         for forbidden in [
             "cub3d",
             "/api/",
@@ -166,4 +168,54 @@ fn capture_v1_contract() {
     };
     assert!(safe(&valid));
     assert!(!safe(&invalid));
+}
+
+#[test]
+fn patch_and_review_contracts() {
+    for name in ["patch", "review"] {
+        let schema = contract(&format!("{name}.v1.schema"));
+        let validate = |data: &Value| {
+            let props = &schema["properties"];
+            let Some(object) = data.as_object() else {
+                return false;
+            };
+            object.len() == props.as_object().unwrap().len()
+                && schema["required"].as_array().unwrap().iter().all(|key| {
+                    let k = key.as_str().unwrap();
+                    let spec = &props[k];
+                    let v = &data[k];
+                    if let Some(expected) = spec.get("const") {
+                        return v == expected;
+                    }
+                    if let Some(options) = spec["enum"].as_array() {
+                        return options.contains(v);
+                    }
+                    match spec["type"].as_str() {
+                        Some("integer") => v.as_u64().is_some_and(|n| {
+                            n >= spec["minimum"].as_u64().unwrap()
+                                && n <= spec["maximum"].as_u64().unwrap()
+                        }),
+                        Some("boolean") => v.is_boolean(),
+                        Some("object") => v
+                            .as_object()
+                            .is_some_and(|o| o.len() <= 32 && o.values().all(Value::is_number)),
+                        Some("string") => v.as_str().is_some_and(|s| match k {
+                            "id" | "sha256" => {
+                                s.len() == if k == "id" { 32 } else { 64 }
+                                    && s.bytes()
+                                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                            }
+                            _ => !s.is_empty() && s.len() <= 256,
+                        }),
+                        _ => false,
+                    }
+                })
+        };
+        let valid = contract(&format!("{name}.v1.valid"));
+        let mut invalid = contract(&format!("{name}.v1.invalid"));
+        assert!(validate(&valid));
+        assert!(!validate(&invalid));
+        invalid["schema_version"] = valid["schema_version"].clone();
+        assert!(!validate(&invalid));
+    }
 }

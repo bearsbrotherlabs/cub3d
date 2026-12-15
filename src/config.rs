@@ -196,6 +196,16 @@ fn workspace(path: &Path) -> Result<Workspace> {
     Ok(workspace)
 }
 
+impl Workspace {
+    pub(crate) fn reviews_path(&self) -> PathBuf {
+        self.outputs
+            .directory
+            .as_deref()
+            .unwrap_or(Path::new("out"))
+            .join("reviews")
+    }
+}
+
 // Recheck every component on each HTTP read, including Windows junctions.
 pub(crate) fn project_bytes(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
     project_path("resource", path)?;

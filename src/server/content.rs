@@ -84,6 +84,13 @@ impl Content {
         })
     }
 
+    pub(super) fn review_store(&self) -> Result<Option<crate::reviews::Store>> {
+        if self.settings["headless"] == true {
+            return Ok(None);
+        }
+        Ok(Some(crate::reviews::Store::new(&self.project)?))
+    }
+
     pub fn asset_hash(&self) -> Option<String> {
         self.asset(None).map(|(_, bytes)| config::sha256(&bytes))
     }
@@ -146,8 +153,7 @@ impl Content {
             .enumerate()
             .map(|(index, id)| json!({"index":index,"id":id,"label":id}))
             .collect::<Vec<_>>());
-        data["capabilities"] =
-            json!({"diagnostics":true,"inspect_upload":true,"reviews":false,"max_bytes":LIMIT});
+        data["capabilities"] = json!({"diagnostics":true,"inspect_upload":true,"reviews":self.settings["headless"]==false,"max_bytes":LIMIT});
         data
     }
 

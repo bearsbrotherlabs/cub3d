@@ -1,12 +1,16 @@
 import { decorate, diagnostics, icon, metrics, syncRange } from "./ui.ts";
 import { connect, type Camera, type Adapter } from "./protocol/index.ts";
 import { parseAsset, Viewport, type Model } from "./asset.ts";
+import type { Description } from "./protocol/index.ts";
+import { controls, emptyPatch } from "./patches.ts";
+import { reviewUI } from "./review-ui.ts";
 import { mount } from "./stage.ts";
 import { el, input, select, show, active, number, button, tab, tools, outliner } from "./panels.ts";
 import { references, type Reference } from "./references.ts";
 
 type Target = { id: string; label: string; } & ({ type: "stage"; url: string; } | { type: "asset"; file?: File; });
 type Config = {
+  reviewToken: string;
   targets: Target[]; active_target: Target | null; references: Reference[];
   capabilities: { max_bytes: number; };
   background: "transparent" | "dark" | "light";
@@ -52,6 +56,13 @@ async function interactive(config: Config) {
   let retry: Target | undefined, current: Target | undefined, a: Revision | undefined, b: Revision | undefined;
   let viewport: Viewport | undefined, mode = "Inspect", host: ReturnType<typeof bridge> | undefined;
   let runtime = "", errors: string[] = [], failed = false;
+  let lifetime = new AbortController(), overrides = emptyPatch;
+  let still: { url: string; label: string; aspect: number } | undefined;
+  const review = reviewUI(config.reviewToken, () => ({
+    target: current!.label.slice(0, 256), canvas: a ? viewport?.renderer.domElement : undefined, overrides,
+    sample: () => a && viewport ? { sha256: a.hash, camera: viewport.camera.position.toArray(),
+      lookAt: viewport.controls.target.toArray(), time: a.model.mixer.time } : { runtime }
+  }), issue);
   function view() {
     if (!viewport) {
       viewport = new Viewport(el("render"));
@@ -67,7 +78,8 @@ async function interactive(config: Config) {
     el("status").classList.toggle("bad", bad);
   }
   function issue(message: string) {
-    if (errors.includes(message)) return;
+    review.event("error", message.slice(0, 256));
+    if (errors.length >= 100 || errors.includes(message)) return;
     errors.push(message);
     const row = button(message, () => { show("right"); tab("Diagnostics"); el("report").scrollIntoView(); });
     row.prepend(icon("warning"));
@@ -77,6 +89,8 @@ async function interactive(config: Config) {
   function report() {
     el("count").textContent = String(errors.length);
     diagnostics(el("report"), errors, a?.report);
+    diagnostics(el("problems"), errors, a?.report);
+    if (!errors.length && !a?.report) el("problems").textContent = "No issues reported";
     metrics(el("runtime"), current ? (a ? { Renderer: "WebGL2", Asset: current.label, "SHA-256": a.hash } :
       { Stage: current.label, Renderer: runtime }) : {});
   }
@@ -86,7 +100,13 @@ async function interactive(config: Config) {
   tools(view, debug);
   const refs = references(config.references, view, issue);
   function refresh() {
-    const compare = mode === "Compare" && !!a;
+    const scene = current?.type === "stage";
+    const compare = mode === "Compare" && !!current;
+    show("live", scene || (!current && retry?.type === "stage"));
+    show("tabOption", scene);
+    show("loadStill", scene);
+    input("record").disabled = !current || !config.reviewToken || el("status").textContent === "Loading";
+    el("record").title = scene ? "Share this Studio tab · up to 5 minutes" : "Record canvas · up to 5 minutes";
     document.body.classList.toggle("play", mode === "Play");
     document.body.classList.toggle("empty", !current);
     document.body.classList.toggle("scene", current?.type === "stage");
@@ -97,16 +117,19 @@ async function interactive(config: Config) {
     for (const child of Array.from(el("modes").children)) {
       child.classList.toggle("active", child.textContent === mode);
       child.setAttribute("aria-pressed", String(child.textContent === mode));
-      (child as HTMLButtonElement).disabled = child.textContent === "Compare" && !a;
+      (child as HTMLButtonElement).disabled = child.textContent === "Compare" && !current;
     }
     targets.replaceChildren();
     if (!current) targets.add(new Option("No target", ""));
     for (const t of list) targets.add(new Option(t.label, t.id, false, t.id === current?.id));
     show("compare", compare);
-    show("divider", compare && !!b);
+    show("divider", compare && (scene ? !!still : !!b));
+    show("still", compare && scene && !!still);
+    el("still").style.clipPath = "inset(0 " + (100 - number("wipe")) + "% 0 0)";
     el("divider").style.left = number("wipe") + "%";
     el("baseline").textContent = b ? "B · " + b.target.label + " " + b.hash.slice(0, 8) : "Pin or open B";
-    refs.update(!!a, compare);
+    if (scene) el("baseline").textContent = still ? "B · " + still.label : "Choose a capture";
+    refs.update(!!a, compare, scene ? still?.aspect : 0);
     show("rust", current?.type === "asset" && !!current.file && !a?.report);
   }
 
@@ -131,6 +154,10 @@ async function interactive(config: Config) {
 
   // A and B have independent generations. Only publish a fully prepared result.
   async function reload(target: Target, slot: "A" | "B" = "A", snapshot?: Revision) {
+    if (review.busy) return;
+    input("record").disabled = true;
+    const controller = new AbortController();
+    let description: Description | undefined, objects: string[] = [];
     if (slot === "A") retry = target;
     const token = ++serial[slot];
     const stale = () => token !== serial[slot];
@@ -142,10 +169,22 @@ async function interactive(config: Config) {
         stage = document.createElement("div");
         stage.style.cssText = "position:absolute;inset:0;visibility:hidden";
         el("stage").append(stage);
-        connection = bridge(await mount(target.url, stage), config);
+        connection = bridge(await mount(target.url, stage, {
+          signal: controller.signal,
+          event: msg => { if (lifetime === controller) review.passive(msg); }
+        }), config);
         if (stale()) return;
-        const desc = await connection.capture();
-        info = desc.renderer + " · " + desc.backend;
+        try {
+          description = await connection.rpc("describe", null);
+          objects = await connection.rpc("listObjects", null);
+          await connection.rpc("waitFrameReady", null);
+          info = description.renderer + " · " + description.backend;
+        } catch (error) {
+          if (current?.id === target.id) throw error;
+          description = undefined;
+          info = "Unlinked";
+          controller.abort();
+        }
       } else {
         if (target.file && target.file.size > config.capabilities.max_bytes) throw Error("GLB exceeds 64 MiB");
         const bytes = snapshot?.bytes ?? (target.file ? await target.file.arrayBuffer() :
@@ -170,7 +209,13 @@ async function interactive(config: Config) {
         a = next;
         current = target;
         recent.set(target.type, target);
-        host = connection;
+        host = stage && !description ? undefined : connection;
+        lifetime.abort();
+        lifetime = controller;
+        review.reset();
+        overrides = controls(description, connection.rpc, lifetime.signal, patch => review.event("patch", patch), issue);
+        el("live").textContent = description ? "Linked (" + description.backend + ")" : "Unlinked";
+        el("live").classList.toggle("bad", !description);
         errors = [];
         failed = false;
         el("issues").replaceChildren();
@@ -181,7 +226,7 @@ async function interactive(config: Config) {
           select("materials").onchange = null;
           stage.style.visibility = "visible";
           stage = undefined;
-          el("tree").textContent = target.label;
+          el("tree").textContent = objects.join(" · ") || target.label;
           tab("Diagnostics");
           if (mode === "Compare") mode = "Inspect";
         }
@@ -202,8 +247,8 @@ async function interactive(config: Config) {
       pending = undefined;
       debug();
       invalidate();
-      refresh();
       status("Ready");
+      refresh();
     } catch (e) {
       if (!stale()) {
         status("Load failed", true);
@@ -212,6 +257,7 @@ async function interactive(config: Config) {
       }
     } finally {
       pending?.dispose();
+      if (lifetime !== controller) controller.abort();
       stage?.remove();
     }
   }
@@ -248,7 +294,10 @@ async function interactive(config: Config) {
     dragWipe(event);
   };
   divider.onpointermove = dragWipe;
-  input("wipe").oninput = () => el("divider").style.left = number("wipe") + "%";
+  input("wipe").oninput = () => {
+    el("divider").style.left = number("wipe") + "%";
+    el("still").style.clipPath = "inset(0 " + (100 - number("wipe")) + "% 0 0)";
+  };
   el("rust").onclick = () => { if (a) void inspect(a, true); };
   el("theme").onclick = () => {
     const light = document.body.classList.toggle("light");
@@ -262,7 +311,9 @@ async function interactive(config: Config) {
     }
   };
   function open(file: File, secondary = false) {
+    if (review.busy) return;
     if (!/\.glb$/i.test(file.name)) {
+      if (current?.type === "stage") { void snapshot(file); return; }
       if (a) refs.add(file);
       else issue("Open a GLB before adding references");
       return;
@@ -270,25 +321,51 @@ async function interactive(config: Config) {
     void reload({ type: "asset", id: crypto.randomUUID(), label: file.name, file }, secondary ? "B" : "A");
   }
   for (const [id, key] of [["open", "file"], ["browse", "file"], ["openB", "secondary"], ["addRef", "image"]]) {
-    el(id).onclick = () => input(key).click();
+    el(id).onclick = () => input(key === "secondary" && !a ? "snapshot" : key).click();
     input(key).onchange = () => {
       const file = input(key).files?.[0];
       if (file) open(file, key === "secondary");
       input(key).value = "";
     };
   }
+  let imageSerial = 0;
+  async function snapshot(file: File) {
+    if (review.busy || current?.type !== "stage") return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 64 * 1024 * 1024)
+      return issue("Choose a PNG, JPEG or WebP up to 64 MiB");
+    const serial = ++imageSerial;
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+    try {
+      await image.decode();
+      if (serial !== imageSerial || current?.type !== "stage" || review.busy) return;
+      if (still) URL.revokeObjectURL(still.url);
+      still = { url: image.src, label: file.name, aspect: image.naturalWidth / image.naturalHeight };
+      (el("still") as HTMLImageElement).src = image.src;
+      el("stillName").textContent = file.name;
+      mode = "Compare";
+      refresh();
+    } catch { issue("Invalid snapshot"); }
+    finally { if (still?.url !== image.src) URL.revokeObjectURL(image.src); }
+  }
+  el("loadStill").onclick = () => input("snapshot").click();
+  input("snapshot").onchange = () => {
+    const file = input("snapshot").files?.[0];
+    if (file) void snapshot(file);
+    input("snapshot").value = "";
+  };
   addEventListener("dragover", e => e.preventDefault());
   addEventListener("drop", e => {
     e.preventDefault();
     const file = e.dataTransfer?.files[0];
-    if (file) open(file, mode === "Compare" && !b);
+    if (file) open(file, !!a && mode === "Compare" && !b);
   });
   const summary = () => JSON.stringify({
     schema_version: "cub3d.summary.v1", target: current?.id, runtime,
-    sha256: a?.hash, baseline: b?.hash, diagnostics: a?.report, issues: errors
+    sha256: a?.hash, baseline: a ? b?.hash : still?.label, overrides: overrides(), diagnostics: a?.report, issues: errors
   }, null, 2);
   el("copy").onclick = async () => {
-    try { await navigator.clipboard.writeText(summary()); status("Copied"); }
+    try { await navigator.clipboard.writeText([review.handoff(), summary()].filter(Boolean).join("\n\nCurrent view\n")); status("Copied"); }
     catch (e) { issue(String(e)); }
   };
   el("export").onclick = () => {
@@ -314,7 +391,7 @@ async function interactive(config: Config) {
     if (!a || !viewport || failed) return;
     try {
       const model = a.model;
-      if (!dirty && !model.playing && !viewport.controls.autoRotate) return;
+      if (!dirty && !review.busy && !model.playing && !viewport.controls.autoRotate) return;
       dirty = false;
       viewport.controls.update(dt);
       if (model.playing) {
@@ -324,7 +401,8 @@ async function interactive(config: Config) {
           syncRange(input("timeline"));
         }
       }
-      viewport.draw(model, mode === "Compare" ? b?.model : undefined, number("wipe") / 100);
+      viewport.draw(model, !review.busy && mode === "Compare" ? b?.model : undefined, number("wipe") / 100);
+      review.frame();
       const axes = el("axes").children;
       const matrix = viewport.camera.matrixWorldInverse.elements;
       for (let i = 0; i < 3; i++) {

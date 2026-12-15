@@ -175,6 +175,7 @@ fn workspace_and_doctor() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let d = report(root, &["doctor"], true);
+    assert_eq!(d["capabilities"]["studio"], "B");
     assert!(d["manifest"].is_null());
     assert_eq!(d["os"], std::env::consts::OS);
     assert!(d["rust"].as_str().unwrap().starts_with("rustc "));

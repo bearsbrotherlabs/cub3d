@@ -201,7 +201,163 @@ fn upload_authorization_limits_and_parity() -> Result<()> {
         &server,
         &format!("POST /api/reviews/start HTTP/1.1\r\n{valid}"),
         &[],
-        405,
+        403,
     )?;
+    Ok(())
+}
+
+#[test]
+fn review_upload_lifecycle() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("cub3d.toml");
+    fs::write(&file, "schema_version=1\n[outputs]\ndirectory='evidence'")?;
+    let server = start_server(0, Arc::new(Content::view(None, None, Some(&file))?))?;
+    let cfg: Value = serde_json::from_slice(
+        &request(&server, "GET /api/config HTTP/1.1\r\nHost: ADDR", &[], 200)?.1,
+    )?;
+    let auth = format!(
+        "Authorization: Bearer {}",
+        cfg["reviewToken"].as_str().unwrap()
+    );
+    let headers = format!("Host: ADDR\r\nOrigin: http://ADDR\r\n{auth}");
+    for h in [
+        "Host: ADDR\r\nOrigin: http://ADDR".to_owned(),
+        format!("Host: ADDR\r\n{auth}"),
+        format!("Host: evil\r\nOrigin: http://evil\r\n{auth}"),
+        format!("Host: ADDR\r\nOrigin: http://localhost:5173\r\n{auth}"),
+        headers.replace("Bearer ", "Bearer bad"),
+    ] {
+        request(
+            &server,
+            &format!("POST /api/reviews/start HTTP/1.1\r\n{h}\r\nContent-Length: 0"),
+            &[],
+            403,
+        )?;
+    }
+    let post = |route: &str, data: &[u8], status| -> Result<Value> {
+        let (_, body) = request(
+            &server,
+            &format!(
+                "POST /api/reviews/{route} HTTP/1.1\r\n{headers}\r\nContent-Length: {}",
+                data.len()
+            ),
+            data,
+            status,
+        )?;
+        Ok(serde_json::from_slice(&body)?)
+    };
+    let start = || -> Result<String> {
+        Ok(post("start", b"{}", 200)?["id"]
+            .as_str()
+            .unwrap()
+            .to_string())
+    };
+    let id = start()?;
+    post("start", &[], 409)?;
+    for route in [
+        "../finish",
+        "%2e%2e/cancel",
+        "bad\\id/chunks/0",
+        &format!("{id}/chunks/00"),
+        &format!("{id}/../cancel"),
+        &format!("{id}/chunks/-1"),
+    ] {
+        post(route, &[], 400)?;
+    }
+    for (op, size) in [("chunks/0", 268435457), ("finish", 8388609)] {
+        request(
+            &server,
+            &format!("POST /api/reviews/{id}/{op} HTTP/1.1\r\n{headers}\r\nContent-Length: {size}"),
+            &[],
+            413,
+        )?;
+    }
+    let chunk = |n, data: &[u8], status| post(&format!("{id}/chunks/{n}"), data, status);
+    let first = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webmV_VP9";
+    chunk(1, b"b", 409)?;
+    chunk(0, first, 200)?;
+    chunk(0, b"different", 409)?;
+    chunk(1, b"\0\xff", 200)?;
+    assert_eq!(chunk(0, first, 200)?["next"], 2);
+    let root = dir.path().join("evidence/reviews");
+    let path = root.join(&id);
+    assert!(!path.exists());
+    let marker = serde_json::json!({"ms":42,"kind":"marker","data":"M"});
+    let meta = serde_json::json!({"durationMs":90,"mode":"stage","target":"live","bytes":first.len()+2,"chunks":2,
+        "mic":true,"tabAudio":false,"samples":[{"ms":0,"kind":"sample","data":{}}],"events":[marker],
+        "overrides":serde_json::from_str::<Value>(include_str!("../contracts/patch.v1.valid.json"))?});
+    let done = post(&format!("{id}/finish"), &serde_json::to_vec(&meta)?, 200)?;
+    assert_eq!(done["path"], format!("evidence/reviews/{id}"));
+    let read =
+        |name: &str| -> Result<Value> { Ok(serde_json::from_slice(&fs::read(path.join(name))?)?) };
+    let media = fs::read(path.join("recording.webm"))?;
+    assert_eq!(media, [first.as_slice(), b"\0\xff"].concat());
+    assert_eq!(read("review.json")?["sha256"], config::sha256(&media));
+    assert_eq!(done["review"], read("review.json")?);
+    assert_eq!(read("timeline.json")?["events"][0], marker);
+    assert_eq!(read("markers.json")?["markers"][0], marker);
+    assert_eq!(read("overrides.json")?, meta["overrides"]);
+    assert!(path.join("summary.md").is_file());
+    post(&format!("{id}/cancel"), &[], 404)?;
+    for field in [
+        "durationMs",
+        "bytes",
+        "chunks",
+        "overrides",
+        "events",
+        "media",
+    ] {
+        let next = start()?;
+        let mut invalid = meta.clone();
+        let mut raw = first.to_vec();
+        match field {
+            "durationMs" => invalid[field] = 300001.into(),
+            "bytes" | "chunks" => invalid[field] = 1.into(),
+            "overrides" => invalid[field]["schema_version"] = "cub3d.patch.v2".into(),
+            "events" => invalid[field][0]["ms"] = 91.into(),
+            _ => raw[0] = 0,
+        }
+        post(&format!("{next}/chunks/0"), &raw, 200)?;
+        post(&format!("{next}/chunks/1"), b"ab", 200)?;
+        post(
+            &format!("{next}/finish"),
+            &serde_json::to_vec(&invalid)?,
+            400,
+        )?;
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
+    }
+    for (route, status) in [("cancel", 200), ("finish", 400)] {
+        let next = start()?;
+        post(&format!("{next}/chunks/0"), first, 200)?;
+        post(&format!("{next}/{route}"), b"{}", status)?;
+        post(&format!("{next}/chunks/1"), first, 404)?;
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn review_cumulative_cap() -> Result<()> {
+    let server = start_server(0, Arc::new(Content::new(None, None, None)?))?;
+    let cfg: Value = serde_json::from_slice(
+        &request(&server, "GET /api/config HTTP/1.1\r\nHost: ADDR", &[], 200)?.1,
+    )?;
+    let post = |path: &str, body: &[u8], status| {
+        let token = cfg["reviewToken"].as_str().unwrap();
+        let headers = format!("Host: ADDR\r\nOrigin: http://ADDR\r\nAuthorization: Bearer {token}");
+        let line = format!(
+            "POST /api/reviews/{path} HTTP/1.1\r\n{headers}\r\nContent-Length: {}",
+            body.len()
+        );
+        request(&server, &line, body, status)
+    };
+    let data: Value = serde_json::from_slice(&post("start", &[], 200)?.1)?;
+    let id = data["id"].as_str().unwrap();
+    let block = vec![0; 16 << 20];
+    for i in 0..16 {
+        post(&format!("{id}/chunks/{i}"), &block, 200)?;
+    }
+    post(&format!("{id}/chunks/16"), b"x", 413)?;
+    post(&format!("{id}/cancel"), &[], 404)?;
     Ok(())
 }

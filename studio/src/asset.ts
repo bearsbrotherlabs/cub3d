@@ -233,7 +233,9 @@ export class Viewport {
         case "reset": model.group.visible = true; model.mixer.setTime(0); break;
         case "setCamera": this.orient("Perspective", r.data); break;
         case "setTime": model.mixer.setTime(r.data); break;
-        case "applyPatch": model.group.visible = r.data.visible; break;
+        case "applyPatch":
+          if (!("visible" in r.data)) throw Error("No asset parameters declared");
+          model.group.visible = r.data.visible; break;
         case "waitFrameReady":
           await new Promise(requestAnimationFrame);
           this.draw(model);

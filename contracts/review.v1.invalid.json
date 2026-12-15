@@ -1,0 +1,19 @@
+{
+  "schema_version": "cub3d.review.v2",
+  "id": "../escape",
+  "mode": "stage",
+  "target": "live",
+  "durationMs": 2500,
+  "bytes": 10000,
+  "chunks": 2,
+  "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "mic": true,
+  "tabAudio": false,
+  "files": [
+    "recording.webm",
+    "timeline.json",
+    "markers.json",
+    "overrides.json",
+    "summary.md"
+  ]
+}

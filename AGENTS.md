@@ -1,6 +1,6 @@
 # Cub3D Studio contributor map
 
-Checkpoint A. The locked Studio plan governs checkpoints and the 15 project rules. Keep historical notes separate from this guide. CAD work lives on `legacy/v0.2-cad`.
+Checkpoint B. The locked Studio plan governs checkpoints and the 15 project rules. Keep historical notes separate from this guide. CAD work lives on `legacy/v0.2-cad`.
 
 | Owner | Responsibility | Check from repository root |
 | --- | --- | --- |
@@ -9,8 +9,8 @@ Checkpoint A. The locked Studio plan governs checkpoints and the 15 project rule
 | Diagnostics · `src/diagnostics/`, `contracts/` | Typed reports, text, versioned examples and errors | `cargo test --locked inspect_fixture_matrix` |
 | HTTP · `src/server/` | Embedded files, workspace resources, in-memory inspection, loopback policy and shutdown | `cargo test --locked server::` and `cargo test --locked --test studio_http` |
 | Capture · `src/capture/` | Isolated CDP session, frame validation and safe publication | `cargo test --locked capture` |
-| Contracts · `contracts/`, `studio/src/protocol/` | Stage and capture v1 schemas, examples, strict RPC and event checks | `cargo test --locked --test contracts` and frontend gate |
-| Reviews · `src/reviews/` | Reserved for B, keep writes disabled | `cargo test --locked embedded_only_and_shutdown` |
+| Contracts · `contracts/`, `studio/src/protocol/` | Stage, patch, review and capture v1 schemas, examples, strict RPC and event checks | `cargo test --locked --test contracts` and frontend gate |
+| Reviews · `src/reviews/` | Authorized uploads and atomic review bundles | `cargo test --locked review` |
 | Studio · `studio/src/`, `studio/index.html` | Strict TS source and generated `src/studio_dist/` | Run the frontend gate below |
 | QA · `fixtures/`, `tests/` | Original GLBs and portable CLI coverage | `cargo test --locked` |
 | Examples · `examples/hologram-stage/` | Standalone Three.js WebGPU and WebGL2 stage, add an uninstall test with each example | `cargo test --locked uninstall_independence` |
@@ -42,4 +42,4 @@ Run `cargo test --locked --lib interactive_studio -- --ignored` to exercise Stud
 
 For trusted fixtures only, Windows debug builds support `CUB3D_TEST_SINGLE_PROCESS=1` with `headless_shell.exe` when the environment blocks Chromium child IPC. This runs renderer and browser in the same process. Keep this setting off for external projects. WebGPU on Windows requires an available adapter and DirectX shader compiler.
 
-Version every contract and test failure paths. Keep CLI output intentional and logs on stderr. Never execute project commands, install tools on open, overwrite sources or upload evidence. Bound resource use and contain manifest paths. Require explicit recording permission, isolated browser profiles and authorized loopback writes before adding those features. Keep examples independent of Cub3D, AI providers and Blender.
+Version every contract and test failure paths. Keep CLI output intentional and logs on stderr. Never execute project commands, install tools on open, overwrite sources or upload evidence. Bound resource use and contain manifest paths. Require explicit recording permission, isolated browser profiles and authorized loopback writes. Keep examples independent of Cub3D, AI providers and Blender.

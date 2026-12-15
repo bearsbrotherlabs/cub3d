@@ -24,7 +24,7 @@ export function references(items: Reference[], view: () => Viewport, issue: (msg
   }
   function fit() {
     const bookmark = bookmarks.get(picker.value);
-    const ratio = enabled && (bookmark?.aspect || comparison);
+    const ratio = enabled ? bookmark?.aspect || comparison : comparison;
     const w = center.clientWidth, h = center.clientHeight;
     frame.style.width = ratio ? Math.min(w, h * ratio) + "px" : "100%";
     frame.style.height = ratio ? Math.min(h, w / ratio) + "px" : "100%";
@@ -87,9 +87,9 @@ export function references(items: Reference[], view: () => Viewport, issue: (msg
       picker.value = key;
       choose();
     },
-    update(asset: boolean, compare: boolean) {
+    update(asset: boolean, compare: boolean, aspect = 0) {
       enabled = asset;
-      comparison = compare ? (comparison || frame.clientWidth / frame.clientHeight) : 0;
+      comparison = compare ? (aspect || comparison || frame.clientWidth / frame.clientHeight) : 0;
       fit();
     }
   };

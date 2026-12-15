@@ -2,7 +2,16 @@ export const protocol = "cub3d.stage.v1";
 export const operations = ["describe", "listObjects", "setCamera", "reset", "setTime", "applyPatch", "waitFrameReady"] as const;
 type Op = typeof operations[number];
 export type Camera = { azimuth: number; elevation: number; zoom: number };
+export type Values = Record<string, number>;
+export type Patch = { schema_version: "cub3d.patch.v1"; revision: number; baseline: Values; active: Values };
+export type Parameters = Record<string, { min: number; max: number; step: number }>;
+export type Review = {
+  schema_version: "cub3d.review.v1"; id: string; target: string; mode: "asset" | "stage";
+  durationMs: number; bytes: number; chunks: number; mic: boolean; tabAudio: boolean; sha256: string; files: string[];
+};
 export type Description = {
+  parameters?: Parameters;
+  patch?: Patch;
   coordinates: { up: "Y" | "Z"; unit: "m" | "cm" | "mm"; handedness: "right"; space: "world" | "local" };
   renderer: string;
   backend: "WebGPU" | "WebGL2";
@@ -14,7 +23,7 @@ type Params = {
   setCamera: Camera;
   reset: { seed: number };
   setTime: number;
-  applyPatch: { visible: boolean };
+  applyPatch: { visible: boolean } | Patch;
   waitFrameReady: { requestId: number };
 };
 type Results = {
@@ -53,8 +62,27 @@ function range(v: unknown, low: number, high: number): v is number {
 function label(v: unknown) {
   return typeof v === "string" && v.length > 0 && v.length <= 256;
 }
+function patch(v: unknown): v is Patch {
+  if (!exact(v, "schema_version", "revision", "baseline", "active") || v.schema_version !== "cub3d.patch.v1" ||
+      !Number.isInteger(v.revision) || !range(v.revision, 0, 2147483647) || !record(v.baseline)) return false;
+  const keys = Object.keys(v.baseline);
+  return keys.length <= 32 && keys.every(k => /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(k)) &&
+    exact(v.active, ...keys) && [...Object.values(v.active), ...Object.values(v.baseline)].every(Number.isFinite);
+}
+function editable(v: Record<string, unknown>) {
+  const p = v.patch;
+  if (!patch(p) || !exact(v.parameters, ...Object.keys(p.active))) return false;
+  return Object.entries(v.parameters).every(([k, spec]) => {
+    if (!exact(spec, "min", "max", "step")) return false;
+    const { min, max, step } = spec;
+    return typeof min === "number" && typeof max === "number" && typeof step === "number" &&
+      [min, max, step].every(Number.isFinite) && min < max && step > 0 &&
+      range(p.active[k], min, max) && range(p.baseline[k], min, max);
+  });
+}
 function description(v: unknown): v is Description {
-  if (!exact(v, "coordinates", "renderer", "backend", "operations")) return false;
+  const keys = ["coordinates", "renderer", "backend", "operations"];
+  if (!exact(v, ...keys) && !(exact(v, ...keys, "parameters", "patch") && editable(v))) return false;
   const { coordinates: c, operations: ops } = v;
   return exact(c, "up", "unit", "handedness", "space") && (c.up === "Y" || c.up === "Z") &&
     (c.unit === "m" || c.unit === "cm" || c.unit === "mm") && c.handedness === "right" &&
@@ -72,7 +100,7 @@ export function valid(v: unknown): v is Request | Reply | Passive {
     switch (v.op) {
       case "error": case "marker": return label(d);
       case "state": case "signals": case "metrics":
-        return record(d) && Object.keys(d).length <= 128 && Object.values(d).every(x =>
+        return record(d) && Object.keys(d).length <= 128 && Object.keys(d).every(label) && Object.values(d).every(x =>
           x === null || typeof x === "boolean" || Number.isFinite(x) || (typeof x === "string" && x.length <= 256));
       default: return false;
     }
@@ -93,7 +121,7 @@ export function valid(v: unknown): v is Request | Reply | Passive {
       range(d.elevation, -89, 89) && range(d.zoom, .25, 4);
     case "reset": return exact(d, "seed") && Number.isInteger(d.seed) && range(d.seed, 0, 4294967295);
     case "setTime": return range(d, 0, 86400);
-    case "applyPatch": return exact(d, "visible") && typeof d.visible === "boolean";
+    case "applyPatch": return patch(d) || exact(d, "visible") && typeof d.visible === "boolean";
     case "waitFrameReady": return exact(d, "requestId") && d.requestId === v.requestId;
     default: return false;
   }

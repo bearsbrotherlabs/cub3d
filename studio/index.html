@@ -576,6 +576,43 @@ h3 { margin: 22px 0 10px }
   #compare { bottom: 84px }
   #axes { right: 38px; bottom: 42px }
 }
+/* Live stage and review workspace */
+#dock, #drawer { flex: none; background: var(--panel); border-top: 1px solid var(--line) }
+#dock { padding: 5px 12px; gap: 5px; overflow-x: auto }
+#dock nav { gap: 2px; margin-right: auto }
+#dock label { white-space: nowrap; margin: 0 8px }
+#dock nav button { color: var(--muted) }
+#dock nav button.active { color: var(--accent) }
+#drawer { height: clamp(126px, 22vh, 240px); overflow: auto; padding: 10px 18px }
+#drawer .metrics { max-width: 620px; margin: 0 }
+#drawer pre, #bundle { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--mono); margin: 0 }
+#drawer small { display: block; margin: 5px 0 }
+#record, #stop { background: var(--surface); border-color: var(--edge); font-weight: 600 }
+#record svg, #clock, #stop { color: var(--warn) }
+#record svg { fill: currentColor }
+#live, #recording, .play #dock {
+  position: absolute; z-index: 4; left: 50%; transform: translateX(-50%);
+  border: 1px solid var(--edge); background: var(--glass); box-shadow: var(--shadow);
+  border-radius: 12px; padding: 5px 9px; max-width: 96%;
+}
+#live { top: 14px; color: var(--accent); white-space: nowrap; pointer-events: none }
+#live.bad { color: var(--warn) }
+#recording, .play #dock { bottom: 14px; justify-content: center; flex-wrap: wrap }
+#clock { font: var(--mono); white-space: nowrap }
+#notice { color: var(--muted) }
+#notice:empty { display: none }
+.play #dock nav, .play #drawer, .recording :is(header, #left, #tools, .edge, #metrics, #axes, #compare, #dock, #drawer, #live, #divider, #still),
+.recording:not(.tweaking) #right, .recording #tabs { display: none !important }
+.recording.tweaking #right { display: block !important; position: absolute; inset: 12px 12px auto auto; z-index: 3; border-radius: 12px; box-shadow: var(--shadow); max-height: 75% }
+#parameters label { grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; margin: 13px 0 }
+#parameters input { grid-area: 2 / 1 / auto / span 2 }
+#parameters output { width: auto; color: var(--accent) }
+#edits { padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+#edits .row { justify-content: space-between }
+#still { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; background: var(--well) }
+#targets { width: clamp(100px, 11vw, 200px) }
+@media (max-width: 1280px) { header { gap: 4px; padding-inline: 6px } strong span { display: none } }
+@media (max-width: 800px) { #dock { flex-wrap: wrap } #dock nav { width: 100%; overflow-x: auto } }
 </style>
 <script type="module" src="/main.js"></script>
 </head>
@@ -597,7 +634,7 @@ h3 { margin: 22px 0 10px }
       <button id="reload" data-icon="reload">Reload</button>
       <button id="open" data-icon="open">Open</button>
       <button id="theme" data-icon="theme" title="Toggle Studio Light" aria-label="Studio Light"></button>
-      <button id="copy" data-icon="copy">Copy</button>
+      <button id="copy" data-icon="copy">Copy for Agent</button>
       <button id="export" data-icon="export">Export</button>
       <input type="file" hidden id="file" accept=".glb">
       <input type="file" hidden id="secondary" accept=".glb">
@@ -632,10 +669,12 @@ h3 { margin: 22px 0 10px }
         <div id="frame" data-bg="Dark">
           <div id="render"></div>
           <div id="stage"></div><img id="overlay" hidden alt="Reference">
+          <img id="still" hidden alt="Previous scene capture">
           <div id="divider" hidden>
             <span aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m7 6-4 4 4 4m6-8 4 4-4 4"/></svg></span>
           </div>
         </div>
+        <span id="live" role="status" hidden>Unlinked</span>
         <div id="welcome">
           <svg width="54" height="54" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M24 2 44 13v22L24 46 4 35V13zM4 13l20 11 20-11M24 24v22M14 7l20 11"/></svg>
           <h1>Drop a GLB to inspect</h1><p>Models open locally in this browser.</p>
@@ -653,6 +692,7 @@ h3 { margin: 22px 0 10px }
         <button class="edge" id="leftToggle" data-icon="leftToggle" title="Toggle outliner"></button>
         <button class="edge" id="rightToggle" data-icon="rightToggle" title="Toggle inspector"></button>
         <div class="row" id="compare" hidden>
+          <input type="file" id="snapshot" hidden accept="image/png,image/jpeg,image/webp">
           <button id="openB" data-icon="open">Open B</button><span id="baseline">Pin or open B</span>
           <div class="slider"><input type="range" data-unit="%" id="wipe" value="50" aria-label="A/B wipe"></div><span>A</span>
         </div>
@@ -699,11 +739,43 @@ h3 { margin: 22px 0 10px }
           <label>Tone<select id="tone"><option>ACES</option><option>AgX</option><option>Neutral</option></select></label>
         </section>
         <section id="Diagnostics">
+          <div id="edits" hidden>
+            <h3>Live parameters</h3><div id="parameters"></div>
+            <div class="row"><button id="resetPatch" data-icon="reload">Reset</button><button id="undo" data-icon="undo">Undo</button></div>
+          </div>
           <h3>Runtime</h3><div class="metrics" id="runtime"></div>
           <button id="rust" data-icon="Diagnostics" hidden>Inspect in Rust</button><div id="report"></div>
         </section>
       </aside>
     </main>
+    <div class="row" id="dock">
+      <nav aria-label="Review drawer">
+        <button data-pane="history" data-icon="timeline">Timeline</button>
+        <button data-pane="readings" data-icon="Diagnostics">Live Signals</button>
+        <button data-pane="captures" data-icon="layers">Captures</button>
+        <button data-pane="problems" data-icon="warning">Diagnostics</button>
+        <button data-pane="diff" data-icon="changes">Changes</button>
+      </nav>
+      <label id="tabOption">Tab audio<input type="checkbox" id="tabAudio"></label>
+      <label>Mic<input type="checkbox" id="mic"></label>
+      <button id="record" data-icon="record">Record</button>
+    </div>
+    <div class="row" id="recording" hidden>
+      <span id="clock"></span><span id="notice" role="status"></span>
+      <button id="tweak" data-icon="changes">Adjust</button>
+      <button id="mark" data-icon="marker">Mark (M)</button>
+      <button id="stop" data-icon="stop">Stop</button>
+    </div>
+    <div id="drawer" hidden>
+      <pre id="history">Record a playtest to add timestamped markers.</pre>
+      <div id="readings" hidden><div class="metrics" id="signals"></div><small id="hover"></small></div>
+      <div id="captures" hidden>
+        <div class="row"><button id="loadStill" data-icon="open">Compare image</button><span id="stillName"></span></div>
+        <pre id="bundle">No reviews saved this session.</pre>
+      </div>
+      <div id="problems" hidden></div>
+      <div id="diff" hidden><small id="revision">No parameters declared</small><div class="metrics" id="changes"></div></div>
+    </div>
   </div>
 </body>
 </html>

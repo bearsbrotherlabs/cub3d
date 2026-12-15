@@ -1,5 +1,11 @@
 // All artwork is local. Asset names and diagnostics only enter the DOM as text.
 const paths: Record<string, string> = {
+  timeline: "M3 5h18M6 10v8m4-6v4m4-7v10m4-7v4",
+  record: "M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
+  stop: "M5 5h14v14H5z",
+  marker: "M5 21V4l14 5-14 5",
+  undo: "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2",
+  changes: "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z",
   reload: "M20 10a8 8 0 1 0-2 7M20 4v6h-6",
   open: "M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z",
   theme: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",

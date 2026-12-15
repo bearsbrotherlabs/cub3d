@@ -71,7 +71,7 @@ fn doctor(manifest: Option<PathBuf>, json: bool) {
             "{}",
             json!({"schema_version":"cub3d.doctor.v1","version":env!("CARGO_PKG_VERSION"),
             "os":os,"arch":arch,"rust":rust,"manifest":manifest,
-            "capabilities":{"inspect":true,"sheet":true,"capture":capture::browser_path().is_ok(),"studio":"A"},
+            "capabilities":{"inspect":true,"sheet":true,"capture":capture::browser_path().is_ok(),"studio":"B"},
             "browsers":{"chrome":chrome,"edge":edge}})
         );
     } else {
@@ -80,7 +80,7 @@ fn doctor(manifest: Option<PathBuf>, json: bool) {
             env!("CARGO_PKG_VERSION")
         );
         println!(
-            "Static GLB inspection and CPU sheets available | Studio A | capture requires Chrome or Edge"
+            "Static GLB inspection and CPU sheets available | Studio B | capture requires Chrome or Edge"
         );
         println!("Browser installations found | Chrome {chrome} | Edge {edge}");
         println!(

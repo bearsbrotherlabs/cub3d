@@ -26,10 +26,27 @@ The [cub3d.stage.v1 schema](stage.v1.schema.json) covers requests, results and p
 | setCamera | Azimuth and elevation in degrees, positive zoom multiplier | null |
 | reset | Object with unsigned 32-bit seed | null |
 | setTime | Seconds from reset | null |
-| applyPatch | Object with boolean visible | null |
+| applyPatch | Transient boolean `visible` object or a declared [patch](patch.v1.schema.json) | null |
 | waitFrameReady | Object with requestId equal to the envelope ID | Object with ready equal to that ID after render and a frame boundary |
 
-Both adapters use right-handed Y-up world coordinates in meters. Zero azimuth looks from positive Z toward the center. Positive azimuth moves toward positive X. The adapters frame their own bounds. Passive `state`, `signals` and `metrics` carry read-only scalar maps. `marker` and `error` carry strings. The visibility change is transient. No patch files or review writes are supported.
+Both adapters use right-handed Y-up world coordinates in meters. Zero azimuth looks from positive Z toward the center. Positive azimuth moves toward positive X. The adapters frame their own bounds. Passive `state`, `signals` and `metrics` carry read-only scalar maps. `marker` and `error` carry strings. Passive events echo the latest request ID. A successful `describe` may include both `parameters` (numeric min, max and step per key) and `patch`. Both patch maps must cover exactly the declared keys. Send the full active values with the unchanged baseline and current revision. A successful edit increments the revision once. A stale revision produces an error and requires a fresh description. See [valid](patch.v1.valid.json) and [invalid](patch.v1.invalid.json) examples.
+
+## Local reviews
+
+Select **Record** after choosing optional Mic and Tab audio. For scenes select the current Studio tab in the browser picker. Mark events with **M**, use **Adjust** for live controls and stop with **Stop** or the browser sharing control. Audio inputs that cannot be opened produce a warning. Studio writes only to the local server. **Copy for Agent** lists local paths and files to attach manually. In Scene Compare, open a prior PNG, JPEG or WebP as B and drag the divider.
+
+Interactive Studio reads `reviewToken` from its same-origin `GET /api/config`. Send `Authorization: Bearer <reviewToken>`, the matching Studio Origin and a single Content-Length on every POST. Headless sessions disable review writes. Only one review may be open per server.
+
+| POST under `/api/reviews/` | Body | Result |
+| --- | --- | --- |
+| `start` | `{}` | Random 32-character lowercase hex ID in `id` |
+| `<id>/chunks/<seq>` | Raw WebM bytes, 1 byte to 16 MiB per request | Zero-based `next`. Identical retries succeed, gaps and conflicting retries return 409 |
+| `<id>/finish` | Up to 8 MiB of JSON | Relative `path` and [review](review.v1.schema.json) |
+| `<id>/cancel` | `{}` | Discards temporary media |
+
+Finish supplies `mode`, `target`, `mic`, `tabAudio`, `durationMs`, `bytes` and `chunks` as in the [valid manifest](review.v1.valid.json), plus `overrides` (patch v1), `samples` and `events`. See the [invalid manifest](review.v1.invalid.json). The server computes the digest and file list. Limits are 300,000 ms, 256 MiB of media, 512 chunks, 1,501 samples and 4,096 events. Finish consumes the upload even on invalid metadata. Abandoned uploads expire on the next operation after 330 seconds or server shutdown.
+
+The output is `<outputs.directory>/reviews/<id>/` (default `out/reviews/<id>/`). The timeline stores two ordered arrays of `{ms, kind, data}` relative to recording start. The first contains 5 Hz samples. The second contains immediate markers, notices, errors, state and patch events. Markers are also extracted into `markers.json`. The final acknowledged patch is in `overrides.json`. Play `recording.webm` against these timestamps. The server checks the WebM header, lengths and chunk hashes without decoding media.
 
 ## Frame capture
 

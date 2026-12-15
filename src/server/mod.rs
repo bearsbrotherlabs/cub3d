@@ -15,7 +15,10 @@ const HTML: &[u8] = include_bytes!("../studio_dist/index.html");
 const JS: &[u8] = include_bytes!("../studio_dist/main.js");
 
 mod content;
-use crate::{config, diagnostics};
+use crate::{
+    config, diagnostics,
+    reviews::{Action, Store},
+};
 pub use content::Content;
 use std::path::Path;
 pub fn run(port: Option<u16>, no_open: bool, content: Content) -> Result<()> {
@@ -97,6 +100,7 @@ pub fn start_server(port: u16, content: Arc<Content>) -> Result<ViewerServer> {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
+    let reviews = Arc::new(content.review_store()?);
     let worker = thread::spawn(move || {
         // Browsers may preconnect and leave a socket idle. Keep other requests moving.
         let mut clients: Vec<JoinHandle<()>> = Vec::new();
@@ -108,8 +112,9 @@ pub fn start_server(port: u16, content: Arc<Content>) -> Result<ViewerServer> {
             clients.retain(|client| !client.is_finished());
             if clients.len() < 8 {
                 let content = content.clone();
+                let reviews = reviews.clone();
                 clients.push(thread::spawn(move || {
-                    let _ = serve(stream, &content);
+                    let _ = serve(stream, &content, reviews.as_ref().as_ref());
                 }));
             } else {
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
@@ -139,6 +144,7 @@ struct Headers {
     host: String,
     origin: Option<String>,
     length: Option<u64>,
+    authorization: Option<String>,
 }
 
 fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
@@ -146,6 +152,7 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
     let request = lines.next().context("empty request")??;
     let mut host = None;
     let mut origin = None;
+    let mut authorization = None;
     let mut length = None;
     loop {
         let line = lines.next().context("incomplete headers")??;
@@ -159,6 +166,10 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
             "invalid header name"
         );
         match key.to_ascii_lowercase().as_str() {
+            "authorization" => ensure!(
+                authorization.replace(value.to_string()).is_none(),
+                "duplicate authorization"
+            ),
             "host" => ensure!(
                 host.replace(value.to_ascii_lowercase()).is_none(),
                 "duplicate host"
@@ -180,11 +191,12 @@ fn read_headers(input: &mut impl BufRead) -> Result<Headers> {
         request,
         host: host.context("missing Host")?,
         origin,
+        authorization,
         length,
     })
 }
 
-fn serve(stream: TcpStream, content: &Content) -> Result<()> {
+fn serve(stream: TcpStream, content: &Content, reviews: Option<&Store>) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut input = BufReader::new(&stream);
@@ -192,6 +204,7 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
         request,
         host,
         origin,
+        authorization,
         length,
     }) = read_headers(&mut input)
     else {
@@ -217,14 +230,33 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
             "",
         );
     };
-    if method == "POST" && target == "/api/inspect-upload" {
+    let review = target.strip_prefix("/api/reviews/");
+    if method == "POST" && (target == "/api/inspect-upload" || review.is_some()) {
+        let upload = if let Some(route) = review {
+            let Some(store) = reviews else {
+                return error(stream, "403 Forbidden", "reviews_disabled");
+            };
+            if authorization != Some(format!("Bearer {}", store.token())) {
+                return error(stream, "403 Forbidden", "unauthorized_review");
+            }
+            let Ok(action) = Action::parse(route) else {
+                return error(stream, "400 Bad Request", "invalid_review_route");
+            };
+            Some((store, action))
+        } else {
+            None
+        };
         if origin.is_none() {
             return error(stream, "403 Forbidden", "missing_origin");
         }
         let Some(size) = length else {
             return error(stream, "411 Length Required", "missing_length");
         };
-        if size > content::LIMIT {
+        if size
+            > upload
+                .as_ref()
+                .map_or(content::LIMIT, |(_, action)| action.limit())
+        {
             return error(stream, "413 Payload Too Large", "upload_too_large");
         }
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -239,6 +271,28 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
             if Instant::now() > deadline {
                 return error(stream, "408 Request Timeout", "upload_timeout");
             }
+        }
+        if let Some((store, action)) = upload {
+            return match store.handle(action, &bytes) {
+                Ok(body) => respond(
+                    stream,
+                    "200 OK",
+                    "application/json",
+                    &serde_json::to_vec(&body)?,
+                    "",
+                ),
+                Err((status, code)) => error(
+                    stream,
+                    match status {
+                        400 => "400 Bad Request",
+                        404 => "404 Not Found",
+                        409 => "409 Conflict",
+                        413 => "413 Payload Too Large",
+                        _ => "500 Internal Server Error",
+                    },
+                    code,
+                ),
+            };
         }
         return inspect(stream, Path::new("upload.glb"), &bytes);
     }
@@ -267,7 +321,13 @@ fn serve(stream: TcpStream, content: &Content) -> Result<()> {
             stream,
             "200 OK",
             "application/json",
-            &serde_json::to_vec(&content.config())?,
+            &serde_json::to_vec(&{
+                let mut data = content.config();
+                if let Some(store) = reviews {
+                    data["reviewToken"] = store.token().into();
+                }
+                data
+            })?,
             "",
         ),
         "/api/asset" | "/api/diagnostics" => {

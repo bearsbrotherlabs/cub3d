@@ -100,6 +100,74 @@
             ]
           },
           "uniqueItems": true
+        },
+        "parameters": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "step"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": "cub3d.patch.v1"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "baseline": {
+              "type": "object",
+              "maxProperties": 32,
+              "propertyNames": {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+              },
+              "additionalProperties": {
+                "type": "number"
+              }
+            },
+            "active": {
+              "type": "object",
+              "maxProperties": 32,
+              "propertyNames": {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+              },
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "revision",
+            "baseline",
+            "active"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -108,7 +176,15 @@
         "backend",
         "operations"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "parameters": [
+          "patch"
+        ],
+        "patch": [
+          "parameters"
+        ]
+      }
     }
   },
   "oneOf": [
@@ -199,16 +275,23 @@
           "const": "applyPatch"
         },
         "data": {
-          "type": "object",
-          "properties": {
-            "visible": {
-              "type": "boolean"
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "visible": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "visible"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "$ref": "#/$defs/description/properties/patch"
             }
-          },
-          "required": [
-            "visible"
-          ],
-          "additionalProperties": false
+          ]
         }
       }
     },
@@ -329,6 +412,10 @@
               "boolean",
               "null"
             ],
+            "maxLength": 256
+          },
+          "propertyNames": {
+            "minLength": 1,
             "maxLength": 256
           }
         }

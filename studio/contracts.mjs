@@ -7,7 +7,7 @@ const ajv = new Ajv({ strict: true, allowUnionTypes: true });
 function read(name) {
   return JSON.parse(readFileSync("../contracts/" + name + ".json", "utf8"));
 }
-for (const name of ["stage.v1", "capture.v1"]) {
+for (const name of ["stage.v1", "capture.v1", "patch.v1", "review.v1"]) {
   const validate = ajv.compile(read(name + ".schema"));
   assert(validate(read(name + ".valid")), ajv.errorsText(validate.errors));
   assert(!validate(read(name + ".invalid")));
@@ -48,4 +48,13 @@ for (const [op, data] of [["reset", { seed: -1 }], ["setCamera", {}], ["setTime"
                           ["applyPatch", { signals: {} }], ["pick", null]]) {
   await assert.rejects(rpc(op, data), /Invalid stage request/);
 }
-console.log("Validated both v1 schemas, 7 operations, 5 events and message rejection cases");
+const patch = read("patch.v1.valid");
+await rpc("applyPatch", patch);
+for (const data of [read("patch.v1.invalid"), {...patch, active:{signals:1}}, {...patch, revision:-1}])
+  await assert.rejects(rpc("applyPatch", data));
+const desc = {...request, kind:"result", op:"describe", data:{coordinates,renderer,backend,operations,patch,
+  parameters:{particleCount:{min:1,max:5775,step:1}}}};
+assert(stage(desc) && valid(desc));
+desc.data.parameters.particleCount.step = 0;
+assert(!stage(desc) && !valid(desc));
+console.log("Validated four v1 schemas, 7 operations, 5 events and message rejection cases");
